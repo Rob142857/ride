@@ -49,6 +49,6 @@ test('no page hides an address: no entity-encoded or [at] forms, no other incita
   for (const f of pages) {
     const t = text(f);
     assert.ok(!/&#0*64;|&amp;#0*64;|&commat;|\[at\]|\(at\)/i.test(t), f + ' hides an @');
-    assert.ok(!/@(?:[a-z0-9-]+.)*incitat.(?!io)[a-z]+/i.test(t), f + ' has another incitat domain');
+    assert.ok(!/@(?:[a-z0-9-]+\.)*incitat\.(?!io\b)[a-z]+/i.test(t), f + ' has another incitat domain');
   }
 });
