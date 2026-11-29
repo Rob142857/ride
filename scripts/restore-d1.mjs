@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+/* eslint-env node */
+/* global process, console, fetch */
 // One-command restore of a `wrangler d1 export` file into a NEW, EMPTY D1 database (Ride, 30 Nov 2026).
 //
 //   node scripts/restore-d1.mjs <export.sql> <target-db-name>
