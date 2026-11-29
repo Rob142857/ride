@@ -81,18 +81,18 @@ ride/
 
 ## Local Development
 
-Requirements: Node 18+, Wrangler CLI, Cloudflare account.
+Requirements: Node 24, Wrangler CLI, Cloudflare account.
 
 ```bash
-npm install
-npm run db:migrate
-npm run dev:remote
+pnpm install --frozen-lockfile
+pnpm run db:migrate
+pnpm run dev:remote
 ```
 
 Static preview without Worker API:
 
 ```bash
-npm start    # serves public/ on :3000
+pnpm start    # serves public/ on :3000
 ```
 
 Ride mode records a private GPS track separately from the saved trip plan. See [Ride recording](docs/ride-recording.md) for recording, sync, pause, recovery, and test details.
@@ -100,10 +100,10 @@ Ride mode records a private GPS track separately from the saved trip plan. See [
 ## Deploy
 
 ```bash
-npm run deploy    # bumps BUILD_ID, runs wrangler deploy
+pnpm run deploy    # bumps BUILD_ID, runs wrangler deploy
 ```
 
-Or manually: `npx wrangler deploy`
+Or manually: `pnpm exec wrangler deploy`
 
 Detailed setup: `DEPLOY.md`. For new environments, copy `wrangler.template.toml`.
 

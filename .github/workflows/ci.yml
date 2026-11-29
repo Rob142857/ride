@@ -20,12 +20,14 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v5
         with:
           node-version: 24
-          cache: npm
-      - run: npm ci --ignore-scripts
-      - run: npx eslint .
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # install scripts are blocked; only esbuild and workerd may build (allowBuilds in pnpm-workspace.yaml)
+      - run: pnpm exec eslint .
       - name: API tests (node:test)
         run: node --test tests/*.test.mjs
       - name: Unit tests

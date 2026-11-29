@@ -1,0 +1,11 @@
+# pnpm baseline for RME repos (Ada, 29 Nov 2026). Copy to the repo root, then add only the builds THIS repo's install proves it needs.
+# Keys re-read at pnpm.io for pnpm 12.x (see _work/engineering/pnpm12-settings-2026-11-29.md). Settings live HERE, not in .npmrc (pnpm 11+/12 read only auth/registry keys from .npmrc).
+minimumReleaseAge: 4320        # minutes = 3 days before a newly published version may be installed
+blockExoticSubdeps: true       # only your own package.json may use git/tarball sources
+strictDepBuilds: true          # an install script nobody approved FAILS the install
+trustPolicy: no-downgrade      # fail if a package's trust level drops
+allowBuilds:                   # ONLY what this repo needs, one line each, reason in the PR
+  esbuild: true                # wrangler's bundler (platform binary check)
+  workerd: true                # wrangler's local runtime (binary check)
+overrides:
+  undici: ^7.30.1           # kept from the npm package.json: wrangler pulls undici, 7.30.1 carries the security fix
