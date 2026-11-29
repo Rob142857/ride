@@ -9,7 +9,7 @@ Primary production domain: `https://ride.incitat.io`
 1. Install Wrangler CLI:
 
 ```bash
-npm install -g wrangler
+pnpm install --frozen-lockfile   # wrangler comes with the project: use pnpm exec wrangler
 ```
 
 2. Authenticate with Cloudflare:
@@ -43,7 +43,7 @@ You can keep local overrides in `wrangler.local.toml` or `wrangler.private.toml`
 ### 1. Create D1 database
 
 ```bash
-npm run db:create
+pnpm run db:create
 ```
 
 Then set `database_id` in `wrangler.toml` under `[[d1_databases]]`.
@@ -51,7 +51,7 @@ Then set `database_id` in `wrangler.toml` under `[[d1_databases]]`.
 ### 2. Create KV namespace
 
 ```bash
-npm run kv:create
+pnpm run kv:create
 ```
 
 Then set `id` in `wrangler.toml` under `[[kv_namespaces]]`.
@@ -65,7 +65,7 @@ wrangler r2 bucket create ride-attachments
 ### 4. Apply schema/migrations
 
 ```bash
-npm run db:migrate
+pnpm run db:migrate
 ```
 
 ## OAuth Setup
@@ -93,7 +93,7 @@ wrangler secret put GOOGLE_PLACES_API_KEY
 ## Deploy
 
 ```bash
-npm run deploy
+pnpm run deploy
 ```
 
 This will:
@@ -111,7 +111,7 @@ Service worker clients detect the new build through `/api/_build`.
 ## Local Cloud Test
 
 ```bash
-npm run dev:remote
+pnpm run dev:remote
 ```
 
 ## Troubleshooting

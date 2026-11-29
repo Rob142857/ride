@@ -27,7 +27,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       # install scripts are blocked; only esbuild and workerd may build (allowBuilds in pnpm-workspace.yaml)
-      - run: npx eslint .
+      - run: pnpm exec eslint .
       - name: API tests (node:test)
         run: node --test tests/*.test.mjs
       - name: Unit tests
