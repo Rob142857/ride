@@ -84,7 +84,7 @@ ride/
 Requirements: Node 18+, Wrangler CLI, Cloudflare account.
 
 ```bash
-npm install
+pnpm install --frozen-lockfile
 npm run db:migrate
 npm run dev:remote
 ```
