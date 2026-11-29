@@ -26,6 +26,8 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts
       - run: npx eslint .
+      - name: API tests (node:test)
+        run: node --test tests/*.test.mjs
       - name: Unit tests
         run: |
           status=0

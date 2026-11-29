@@ -38,3 +38,17 @@ test('browser scripts do not carry another incitat.io mail address', () => {
     for (const address of found) assert.equal(address, PROVEN, f);
   }
 });
+
+test('admin bulk-mail link has no To address (a To of the support mailbox would open an Orbit ticket per bulk mail)', () => {
+  const admin = text('admin.html');
+  assert.ok(!/SUPPORT_EMAIL/.test(admin));
+  assert.ok(admin.includes("'mailto:?bcc='"));
+});
+
+test('no page hides an address: no entity-encoded or [at] forms, no other incitat domain', () => {
+  for (const f of pages) {
+    const t = text(f);
+    assert.ok(!/&#0*64;|&amp;#0*64;|&commat;|\[at\]|\(at\)/i.test(t), f + ' hides an @');
+    assert.ok(!/@(?:[a-z0-9-]+.)*incitat.(?!io)[a-z]+/i.test(t), f + ' has another incitat domain');
+  }
+});

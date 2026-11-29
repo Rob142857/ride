@@ -327,7 +327,6 @@
   </div>
 
   <script>
-    const SUPPORT_EMAIL = 'support@incitat.io';
     let allUsers = [];
     let allLogins = [];
     let allShares = [];
@@ -912,7 +911,7 @@
       openMailto(emails);
     }
     function openMailto(bccList) {
-      window.location.href = 'mailto:' + SUPPORT_EMAIL + '?bcc=' + encodeURIComponent(bccList.join(',')) + '&subject=' + encodeURIComponent('Ride \u2014 ');
+      window.location.href = 'mailto:?bcc=' + encodeURIComponent(bccList.join(',')) + '&subject=' + encodeURIComponent('Ride \u2014 ');
     }
 
     // Close modal on Escape
