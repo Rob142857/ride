@@ -18,7 +18,7 @@ const fs = require('node:fs');
   const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" onload="x()"></svg>');
   assert.equal(bytesMatchType(svg, 'image/png'), false);
 
-  const trip = fs.readFileSync('public/trip.html', 'utf8');
+  const trip = fs.readFileSync('public/trip.html', 'utf8') + fs.readFileSync('public/js/trip-page.js', 'utf8');
   assert.ok(!/onclick="openLightbox/.test(trip), 'no inline lightbox onclick');
   assert.match(trip, /replace\(\/"\/g, '&quot;'\)/, 'escapeHtml escapes double quotes');
   assert.match(trip, /escapeHtml\(wp\.type \|\| 'Stop'\)/, 'waypoint type escaped');

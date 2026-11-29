@@ -84,7 +84,7 @@ function basemapFixture({ center = { lat: -33.86, lng: 151.2 }, zoom = 12 } = {}
 }
 
 function sharedTripInitializationTest() {
-  const html = fs.readFileSync(path.join(root, 'public/trip.html'), 'utf8');
+  const html = fs.readFileSync(path.join(root, 'public/trip.html'), 'utf8') + fs.readFileSync(path.join(root, 'public/js/trip-page.js'), 'utf8');
   const render = html.slice(html.indexOf('    function renderTrip(trip) {'), html.indexOf('    function initMap(trip) {'));
   const init = html.slice(html.indexOf('    function initMap(trip) {'), html.indexOf('    function drawRouteForIndex'));
   const nodes = new Map();
@@ -171,7 +171,7 @@ function routeVisibilityTest() {
   assert.equal(vm.runInContext('MapManager.savedRouteLayer.options.weight', context), 2.5);
   assert.equal(vm.runInContext('MapManager.savedRouteLayer.options.opacity', context), 0.65);
 
-  const html = fs.readFileSync(path.join(root, 'public/trip.html'), 'utf8');
+  const html = fs.readFileSync(path.join(root, 'public/trip.html'), 'utf8') + fs.readFileSync(path.join(root, 'public/js/trip-page.js'), 'utf8');
   const draw = html.slice(html.indexOf('    function drawRouteForIndex'), html.indexOf('    function renderRouteSelector'));
   const publicMap = { getZoom: () => zoom, hasLayer: () => false };
   context.map = publicMap; context.routePolylines = [];
