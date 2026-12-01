@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-/* eslint-env node */
 /* global process, console, fetch */
 // One-command restore of a `wrangler d1 export` file into a NEW, EMPTY D1 database (Ride, 30 Nov 2026).
 //
@@ -16,7 +15,7 @@
 // Putting a restored database into service is a separate step (new binding in wrangler.toml, a deploy,
 // Rob's yes). Needs CLOUDFLARE_API_TOKEN (D1 edit) and CLOUDFLARE_ACCOUNT_ID in the environment.
 // Prints counts and PASS/FAIL only, never row content.
-import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { readFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
