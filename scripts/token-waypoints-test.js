@@ -79,8 +79,8 @@ function buildDatabase(storedPlan) {
 }
 
 const sessions = {
-  'owner-session': { user: { id: 'owner' }, expiresAt: Date.now() + 600000 },
-  'other-session': { user: { id: 'other' }, expiresAt: Date.now() + 600000 }
+  'a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1': { user: { id: 'owner' }, expiresAt: Date.now() + 600000 },
+  'b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2': { user: { id: 'other' }, expiresAt: Date.now() + 600000 }
 };
 
 /** The Ride UI's planning model and preview, loaded the way the browser loads them. */
@@ -134,7 +134,7 @@ function loadUi() {
   const count = (sql, ...v) => db.prepare(sql).get(...v).n;
   const auditCount = () => count('SELECT COUNT(*) AS n FROM api_token_audit');
   const createToken = async (scopes, name = 'Invented agent') => {
-    const res = await call('POST', '/api/tokens', { cookie: 'owner-session', body: { name, scopes, expires_in_days: 7 } });
+    const res = await call('POST', '/api/tokens', { cookie: 'a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1', body: { name, scopes, expires_in_days: 7 } });
     assert.equal(res.status, 201, JSON.stringify(res.json));
     return res.json;
   };
@@ -211,18 +211,18 @@ function loadUi() {
 
   // ===================== 2. Session users unchanged =====================
   const auditBeforeSession = auditCount();
-  const sCreate = await call('POST', wp, { cookie: 'owner-session', origin: 'https://ride.incitat.io', body: { name: 'Session stop', lat: -30.3, lng: 150.3 }, ifMatch: version() });
+  const sCreate = await call('POST', wp, { cookie: 'a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1', origin: 'https://ride.incitat.io', body: { name: 'Session stop', lat: -30.3, lng: 150.3 }, ifMatch: version() });
   assert.equal(sCreate.status, 201);
   assert.equal(sCreate.headers.get('Access-Control-Allow-Origin'), 'https://ride.incitat.io', 'cookie responses keep Ride CORS');
   const sId = sCreate.json.waypoint.id;
-  assert.equal((await call('PUT', `${wp}/${sId}`, { cookie: 'owner-session', body: { name: 'Session stop 2' }, ifMatch: version() })).status, 200);
-  assert.equal((await call('PUT', `${wp}/${sId}`, { cookie: 'owner-session', body: { name: 'x' }, ifMatch: 0 })).status, 409);
-  assert.equal((await call('PUT', `${wp}/${sId}`, { cookie: 'owner-session', body: { name: 'x' } })).status, 428);
+  assert.equal((await call('PUT', `${wp}/${sId}`, { cookie: 'a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1', body: { name: 'Session stop 2' }, ifMatch: version() })).status, 200);
+  assert.equal((await call('PUT', `${wp}/${sId}`, { cookie: 'a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1', body: { name: 'x' }, ifMatch: 0 })).status, 409);
+  assert.equal((await call('PUT', `${wp}/${sId}`, { cookie: 'a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1', body: { name: 'x' } })).status, 428);
   const sOrder = ['wp-a', 'wp-b', 'wp-c', sId];
-  assert.equal((await call('PUT', `${wp}/reorder`, { cookie: 'owner-session', body: { order: sOrder }, ifMatch: version() })).status, 200);
+  assert.equal((await call('PUT', `${wp}/reorder`, { cookie: 'a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1', body: { order: sOrder }, ifMatch: version() })).status, 200);
   assert.deepEqual(db.prepare("SELECT id FROM waypoints WHERE trip_id = 'trip-1' ORDER BY sort_order").all().map(r => r.id), sOrder);
-  assert.equal((await call('DELETE', `${wp}/${sId}`, { cookie: 'owner-session', ifMatch: version() })).status, 200);
-  assert.equal((await call('PUT', '/api/trips/trip-2/waypoints/wp-x', { cookie: 'owner-session', body: { name: 'x' }, ifMatch: 0 })).status, 404);
+  assert.equal((await call('DELETE', `${wp}/${sId}`, { cookie: 'a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1', ifMatch: version() })).status, 200);
+  assert.equal((await call('PUT', '/api/trips/trip-2/waypoints/wp-x', { cookie: 'a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1', body: { name: 'x' }, ifMatch: 0 })).status, 404);
   assert.equal((await call('POST', wp, { body: { name: 'anon', lat: 1, lng: 1 }, ifMatch: version() })).status, 401);
   assert.equal(auditCount(), auditBeforeSession, 'session writes are not token-audited');
 
@@ -314,8 +314,8 @@ function loadUi() {
   assert.equal((await call('POST', applyPath, { token: itinToken, body: file, ifMatch: etag })).status, 409);
 
   // Session cookie can use preview too (owner session = all scopes); foreign origin refused.
-  assert.equal((await call('POST', '/api/trips/trip-1/itinerary/preview', { cookie: 'owner-session', body: file })).status, 200);
-  assert.equal((await call('POST', '/api/trips/trip-1/itinerary/preview', { cookie: 'owner-session', origin: 'https://evil.example', body: file })).status, 403);
+  assert.equal((await call('POST', '/api/trips/trip-1/itinerary/preview', { cookie: 'a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1', body: file })).status, 200);
+  assert.equal((await call('POST', '/api/trips/trip-1/itinerary/preview', { cookie: 'a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1', origin: 'https://evil.example', body: file })).status, 403);
 
   console.log('token-waypoints-test: all checks passed');
 })().catch(error => {

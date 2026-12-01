@@ -35,7 +35,7 @@ test('verifyPat: old database without a status column still works; bad token 401
 
 function optCtx(status, { dbThrows = false, noRow = false } = {}) {
   return {
-    request: new Request('https://ride.incitat.io/api/attachments/a1', { headers: { Cookie: 'ride_session=tok' } }),
+    request: new Request('https://ride.incitat.io/api/attachments/a1', { headers: { Cookie: 'ride_session=cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc' } }),
     env: {
       RIDE_TRIP_PLANNER_SESSIONS: { get: async () => ({ user: { id: 'u1' }, expiresAt: Date.now() + 60000 }) },
       RIDE_TRIP_PLANNER_DB: { prepare: () => ({ bind: (id) => ({ first: async () => { if (dbThrows) throw new Error('db'); assert.equal(id, 'u1'); return noRow ? null : { status }; } }) }) },

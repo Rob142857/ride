@@ -4,7 +4,7 @@
  * Domain: ride.incitat.io
  */
 
-import { jsonResponse, errorResponse, generateId, createSession, setSessionCookie, clearSessionCookie, BASE_URL } from './utils.js';
+import { jsonResponse, errorResponse, generateId, createSession, setSessionCookie, clearSessionCookie, BASE_URL, SESSION_TOKEN_PATTERN, readSessionCookie } from './utils.js';
 
 const ADMIN_PAGE_SIZES = [25, 50, 100, 250];
 const ADMIN_DEFAULT_PAGE_SIZE = 50;
@@ -292,11 +292,11 @@ export const AuthHandler = {
     const { request, env } = context;
     
     // Get token from cookie
-    const cookies = request.headers.get('Cookie') || '';
-    const match = cookies.match(/ride_session=([^;]+)/);
+    const token = readSessionCookie(request.headers.get('Cookie'));
     
-    if (match) {
-      const token = match[1];
+    // Only a well-formed session token is looked up or deleted. This route needs no sign-in, so anything else
+    // (a cookie named like a rate-limit or OAuth key) must be ignored, never passed to KV.
+    if (token && SESSION_TOKEN_PATTERN.test(token)) {
 
       // Read session to get user ID for registry cleanup
       try {
@@ -315,7 +315,7 @@ export const AuthHandler = {
             }
           }
         }
-      } catch (_) { /* non-critical */ }
+      } catch (error) { console.error('logout: registry cleanup failed', error?.name || typeof error); }
 
       // Delete session from KV
       await env.RIDE_TRIP_PLANNER_SESSIONS.delete(token);

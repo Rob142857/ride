@@ -63,8 +63,8 @@ function buildDatabase({ withDevices = true } = {}) {
 }
 
 const sessions = {
-  'owner-session': { user: { id: 'owner' }, expiresAt: Date.now() + 600000 },
-  'other-session': { user: { id: 'other' }, expiresAt: Date.now() + 600000 }
+  'a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1': { user: { id: 'owner' }, expiresAt: Date.now() + 600000 },
+  'b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2': { user: { id: 'other' }, expiresAt: Date.now() + 600000 }
 };
 
 (async () => {
@@ -93,7 +93,7 @@ const sessions = {
     return { status: response.status, json, headers: response.headers, text };
   }
   const count = (sql, ...v) => db.prepare(sql).get(...v).n;
-  const owner = { cookie: 'owner-session' };
+  const owner = { cookie: 'a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1' };
   const nowS = () => Math.floor(Date.now() / 1000);
   const noCors = res => assert.equal(res.headers.get('Access-Control-Allow-Origin'), null, 'device responses carry no CORS');
 
@@ -136,7 +136,7 @@ const sessions = {
   // --- Management routes refuse any Authorization header (device secret, PAT, Bearer session) ---
   const pat = await call('POST', '/api/tokens', { ...owner, body: { name: 'Agent', scopes: ['checkins:rw', 'trips:read'], expires_in_days: 30 } });
   assert.equal(pat.status, 201);
-  for (const token of [secret, pat.json.secret, 'owner-session']) {
+  for (const token of [secret, pat.json.secret, 'a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1']) {
     for (const [method, url, body] of [['GET', '/api/devices'], ['POST', '/api/devices', { name: 'minted' }], ['PUT', `/api/devices/${deviceId}`, { name: 'Hijack' }],
       ['POST', `/api/devices/${deviceId}/arm`], ['POST', `/api/devices/${deviceId}/disarm`], ['DELETE', `/api/devices/${deviceId}`], ['GET', `/api/devices/${deviceId}/fixes`]]) {
       const res = await call(method, url, { token, body });
@@ -164,14 +164,14 @@ const sessions = {
   assert.equal(res.json.device.armed, true);
   for (const [method, url, body] of [['PUT', `/api/devices/${deviceId}`, { name: 'Mine now' }], ['POST', `/api/devices/${deviceId}/disarm`],
     ['DELETE', `/api/devices/${deviceId}`], ['GET', `/api/devices/${deviceId}/fixes`]]) {
-    assert.equal((await call(method, url, { cookie: 'other-session', body })).status, 404, `other user: ${method} ${url}`);
+    assert.equal((await call(method, url, { cookie: 'b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2', body })).status, 404, `other user: ${method} ${url}`);
   }
-  assert.equal((await call('GET', '/api/devices', { cookie: 'other-session' })).json.devices.length, 0);
+  assert.equal((await call('GET', '/api/devices', { cookie: 'b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2' })).json.devices.length, 0);
 
   // --- Ingest: auth failures are a bare 401 with no CORS ---
   const fixesPath = '/api/device/fixes';
   const good = () => [nowS() - 30, -33.8701, 151.2001, 52.5, 90, 6.5, 9, 87, 1];
-  for (const token of [undefined, 'ride_dev_short', `ride_dev_${'A'.repeat(43)}`, pat.json.secret, 'owner-session']) {
+  for (const token of [undefined, 'ride_dev_short', `ride_dev_${'A'.repeat(43)}`, pat.json.secret, 'a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1']) {
     res = await call('POST', fixesPath, { token, body: { fixes: [good()] } });
     assert.equal(res.status, 401, `ingest with ${String(token).slice(0, 12)} must be 401`);
     assert.deepEqual(res.json, { error: 'Unauthorized' });
@@ -407,7 +407,7 @@ const sessions = {
     console.error = (...args) => logged.push(args.map(String).join(' '));
     let purged;
     try {
-      purged = await worker.fetch(new Request('https://ride.incitat.io/api/user/purge', { method: 'POST', headers: { Cookie: 'ride_session=owner-session' } }), bareEnv, ctx);
+      purged = await worker.fetch(new Request('https://ride.incitat.io/api/user/purge', { method: 'POST', headers: { Cookie: 'ride_session=a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1' } }), bareEnv, ctx);
     } finally {
       console.error = realError;
     }
@@ -420,7 +420,7 @@ const sessions = {
     const calDb = buildDatabase();
     calDb.exec(`INSERT INTO speedo_calibrations (id, user_id, bike_name, speedo_kmh, gps_kmh, samples) VALUES ('cal1', 'owner', 'Test bike', 100, 94, 10), ('cal2', 'other', 'Other bike', 100, 95, 10)`);
     const calEnv = { ...env, RIDE_TRIP_PLANNER_DB: d1(calDb) };
-    const purged = await worker.fetch(new Request('https://ride.incitat.io/api/user/purge', { method: 'POST', headers: { Cookie: 'ride_session=owner-session' } }), calEnv, ctx);
+    const purged = await worker.fetch(new Request('https://ride.incitat.io/api/user/purge', { method: 'POST', headers: { Cookie: 'ride_session=a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1' } }), calEnv, ctx);
     assert.equal(purged.status, 200);
     assert.deepEqual(calDb.prepare('SELECT id FROM speedo_calibrations').all().map(r => r.id), ['cal2']);
   }

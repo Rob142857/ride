@@ -28,8 +28,8 @@ const assert = require('node:assert/strict');
   const env = {
     RIDE_TRIP_PLANNER_SESSIONS: {
       async get(token) {
-        if (token === 'owner-token') return { user: { id: 'owner' }, expiresAt: Date.now() + 60000 };
-        if (token === 'other-token') return { user: { id: 'other' }, expiresAt: Date.now() + 60000 };
+        if (token === 'a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1') return { user: { id: 'owner' }, expiresAt: Date.now() + 60000 };
+        if (token === 'b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2') return { user: { id: 'other' }, expiresAt: Date.now() + 60000 };
         return null;
       },
       async delete() {}
@@ -72,12 +72,12 @@ const assert = require('node:assert/strict');
   assert.equal(response.headers.get('access-control-allow-credentials'), 'true');
   assert.match(response.headers.get('cache-control'), /no-store/);
 
-  response = await get('other-token');
+  response = await get('b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2');
   assert.equal(response.status, 404, 'another owner cannot read this trip');
   assert.equal(r2Reads, 0, 'ownership is checked before looking up the private object');
 
   ownerMatches = true;
-  response = await get('owner-token');
+  response = await get('a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1');
   assert.equal(response.status, 200);
   assert.equal(lastR2Key, key);
   assert.deepEqual(await response.json(), snapshot);
@@ -88,11 +88,11 @@ const assert = require('node:assert/strict');
   snapshot = freshSnapshot();
   delete snapshot.itinerary.id;
   delete snapshot.itinerary.is_public;
-  response = await get('owner-token');
+  response = await get('a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1');
   assert.equal(response.status, 200, 'the full Companion export shape needs only rideTripId and isPublic:false');
 
   snapshotPresent = false;
-  response = await get('owner-token');
+  response = await get('a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1');
   assert.equal(response.status, 404);
   assert.match((await response.json()).error, /available for this trip yet/i);
   snapshotPresent = true;
@@ -113,13 +113,13 @@ const assert = require('node:assert/strict');
   for (const mutate of invalidCases) {
     snapshot = freshSnapshot();
     mutate(snapshot);
-    response = await get('owner-token');
+    response = await get('a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1');
     assert.equal(response.status, 500, 'corrupt or mismatched snapshots are rejected');
     assert.equal(response.headers.get('access-control-allow-origin'), origin);
   }
 
   snapshot = freshSnapshot();
-  response = await get('owner-token', 'https://untrusted.example');
+  response = await get('a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1', 'https://untrusted.example');
   assert.equal(response.status, 200);
   assert.equal(response.headers.get('access-control-allow-origin'), null, 'other origins do not receive CORS access');
 

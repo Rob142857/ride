@@ -103,8 +103,8 @@ async function seed(db, RideItinerary) {
 }
 
 const sessions = {
-  'owner-session': { user: { id: 'owner', email: 'owner@example.test' }, expiresAt: Date.now() + 600000 },
-  'paused-session': { user: { id: 'paused' }, expiresAt: Date.now() + 600000 }
+  'a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1': { user: { id: 'owner', email: 'owner@example.test' }, expiresAt: Date.now() + 600000 },
+  'd4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4': { user: { id: 'paused' }, expiresAt: Date.now() + 600000 }
 };
 
 const ALL_SCOPES = ['trips:read', 'itinerary:write', 'waypoints:rw', 'places:rw', 'fuel:rw', 'checkins:rw', 'ridelogs:read', 'journal:write', 'account.read', 'mcp.connect'];
@@ -172,7 +172,7 @@ async function toolError(name, args = {}, opts = {}) {
 const version = (id = 'trip-1') => db.prepare('SELECT version FROM trips WHERE id = ?').get(id).version;
 const count = (sql, ...v) => db.prepare(sql).get(...v).n;
 
-async function createToken(scopes, name = 'Invented agent', cookie = 'owner-session') {
+async function createToken(scopes, name = 'Invented agent', cookie = 'a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1') {
   const res = await http('POST', '/api/tokens', {
     headers: { Cookie: `ride_session=${cookie}`, 'Content-Type': 'application/json' },
     body: { name, scopes, expires_in_days: 7 }
@@ -202,7 +202,7 @@ test.before(async () => {
   tokens.readOnly = await createToken(['trips:read', 'mcp.connect'], 'Trips reader');
   tokens.noMcp = await createToken(['trips:read', 'fuel:rw'], 'REST only');
   tokens.placesOnly = await createToken(['places:rw', 'mcp.connect'], 'Places alias');
-  tokens.other = await createToken(['trips:read', 'itinerary:write', 'waypoints:rw', 'mcp.connect'], 'Second agent', 'owner-session');
+  tokens.other = await createToken(['trips:read', 'itinerary:write', 'waypoints:rw', 'mcp.connect'], 'Second agent', 'a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1');
 });
 
 // Each test starts with fresh per-minute counters (the suite makes far more than 60 calls).
@@ -257,9 +257,9 @@ test('no token, cookie session, session-as-bearer and junk tokens get 401', asyn
   const none = await http('POST', '/mcp', { headers: modernHeaders('server/discover'), body });
   assert.equal(none.status, 401);
   assert.match(none.headers.get('WWW-Authenticate'), /^Bearer realm="ride", scope="mcp\.connect trips\.read"$/);
-  const cookie = await http('POST', '/mcp', { headers: { ...modernHeaders('server/discover'), Cookie: 'ride_session=owner-session' }, body });
+  const cookie = await http('POST', '/mcp', { headers: { ...modernHeaders('server/discover'), Cookie: 'ride_session=a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1' }, body });
   assert.equal(cookie.status, 401, 'a signed-in browser session never reaches /mcp');
-  const sessionBearer = await http('POST', '/mcp', { headers: modernHeaders('server/discover', undefined, 'owner-session'), body });
+  const sessionBearer = await http('POST', '/mcp', { headers: modernHeaders('server/discover', undefined, 'a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1'), body });
   assert.equal(sessionBearer.status, 401);
   assert.match(sessionBearer.headers.get('WWW-Authenticate'), /error="invalid_token"/);
   const junk = await http('POST', '/mcp', { headers: modernHeaders('server/discover', undefined, 'ride_pat_' + 'A'.repeat(43)), body });
@@ -287,12 +287,12 @@ test('access is re-checked every call: revoked, expired and paused', async () =>
   assert.equal((await rpc('tools/list', {}, { token: temp })).status, 401, 'expired');
   db.prepare('UPDATE api_tokens SET expires_at = ? WHERE id = ?').run('2999-01-01T00:00:00.000Z', id);
   assert.equal((await rpc('tools/list', {}, { token: temp })).status, 200);
-  const revoked = await http('DELETE', `/api/tokens/${id}`, { headers: { Cookie: 'ride_session=owner-session' } });
+  const revoked = await http('DELETE', `/api/tokens/${id}`, { headers: { Cookie: 'ride_session=a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1' } });
   assert.equal(revoked.status, 200);
   assert.equal((await rpc('tools/list', {}, { token: temp })).status, 401, 'revoked');
 
   db.prepare("UPDATE users SET status = 'active' WHERE id = 'paused'").run();
-  const pausedToken = await createToken(['trips:read', 'mcp.connect'], 'Paused later', 'paused-session');
+  const pausedToken = await createToken(['trips:read', 'mcp.connect'], 'Paused later', 'd4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4');
   assert.equal((await rpc('tools/list', {}, { token: pausedToken })).status, 200);
   db.prepare("UPDATE users SET status = 'paused' WHERE id = 'paused'").run();
   const paused = await rpc('tools/list', {}, { token: pausedToken });

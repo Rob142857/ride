@@ -72,9 +72,9 @@ function buildDatabase() {
 }
 
 const sessions = {
-  'owner-session': { user: { id: 'owner' }, expiresAt: Date.now() + 600000 },
-  'other-session': { user: { id: 'other' }, expiresAt: Date.now() + 600000 },
-  'blocked-session': { user: { id: 'blocked' }, expiresAt: Date.now() + 600000 }
+  'a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1': { user: { id: 'owner' }, expiresAt: Date.now() + 600000 },
+  'b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2': { user: { id: 'other' }, expiresAt: Date.now() + 600000 },
+  'c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3': { user: { id: 'blocked' }, expiresAt: Date.now() + 600000 }
 };
 
 (async () => {
@@ -102,7 +102,7 @@ const sessions = {
     return { status: response.status, json, headers: response.headers, text };
   }
   const count = (sql, ...v) => db.prepare(sql).get(...v).n;
-  const ownerSession = { cookie: 'owner-session' };
+  const ownerSession = { cookie: 'a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1' };
   const createToken = async (scopes, opts = {}) => {
     const res = await call('POST', '/api/tokens', { ...ownerSession, ...opts, body: { name: opts.name || 'Test agent', scopes, expires_in_days: opts.days ?? 30 } });
     assert.equal(res.status, 201, JSON.stringify(res.json));
@@ -167,7 +167,7 @@ const sessions = {
 
   // --- A token can never manage tokens (nor can a Bearer session) ---
   const allToken = (await createToken(ALL, { name: 'All scopes' })).secret;
-  for (const token of [fuelToken, allToken, 'owner-session']) {
+  for (const token of [fuelToken, allToken, 'a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1']) {
     assert.equal((await call('GET', '/api/tokens', { token })).status, 403);
     assert.equal((await call('POST', '/api/tokens', { token, body: { name: 'minted', scopes: ALL } })).status, 403);
     assert.equal((await call('DELETE', `/api/tokens/${created.token.id}`, { token })).status, 403);
@@ -230,8 +230,8 @@ const sessions = {
   assert.equal((await call('GET', fillPath, { token: revoking.secret })).status, 401, 'revoked token');
   assert.equal((await call('POST', fillPath, { token: revoking.secret, body: { price_per_litre: 2 } })).status, 401);
   // Another user can't revoke the owner's token
-  assert.equal((await call('DELETE', `/api/tokens/${created.token.id}`, { cookie: 'other-session' })).status, 404);
-  assert.equal((await call('GET', '/api/tokens', { cookie: 'other-session' })).json.tokens.length, 0);
+  assert.equal((await call('DELETE', `/api/tokens/${created.token.id}`, { cookie: 'b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2' })).status, 404);
+  assert.equal((await call('GET', '/api/tokens', { cookie: 'b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2' })).json.tokens.length, 0);
 
   // --- Missing scope: 403, per route ---
   for (const [method, url, body] of [['GET', '/api/trips'], ['GET', '/api/trips/owner-trip'], ['GET', '/api/saved-places'],
@@ -300,7 +300,7 @@ const sessions = {
   assert.equal((await call('GET', `${fillPath}/${fillId}`, { token: fuelToken })).json.fill.station_name, 'Renamed Servo');
 
   // --- Another user's token (all scopes) can't touch the owner's data ---
-  const otherCreated = await call('POST', '/api/tokens', { cookie: 'other-session', body: { name: 'Other agent', scopes: ALL } });
+  const otherCreated = await call('POST', '/api/tokens', { cookie: 'b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2', body: { name: 'Other agent', scopes: ALL } });
   const otherToken = otherCreated.json.secret;
   for (const [method, url, body] of [['GET', '/api/trips/owner-trip'], ['GET', fillPath], ['POST', fillPath, { price_per_litre: 1 }],
     ['GET', `${fillPath}/${fillId}`], ['PUT', `${fillPath}/${fillId}`, { notes: 'Hijack' }], ['DELETE', `${fillPath}/${fillId}`],
@@ -486,13 +486,13 @@ const sessions = {
   assert.equal(liveEvil.headers.get('Access-Control-Allow-Origin'), null, 'no CORS for other origins');
   assert.equal((await call('GET', '/api/companion/trips/owner-trip/live', { token: allToken, origin: COMPANION })).status, 401, 'tokens are refused');
   assert.equal((await call('GET', '/api/companion/trips/owner-trip/live', { token: allToken, ...ownerSession, origin: COMPANION })).status, 401, 'token + cookie refused');
-  assert.equal((await call('GET', '/api/companion/trips/owner-trip/live', { cookie: 'other-session', origin: COMPANION })).status, 404);
+  assert.equal((await call('GET', '/api/companion/trips/owner-trip/live', { cookie: 'b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2', origin: COMPANION })).status, 404);
   const cplaces = await call('GET', '/api/companion/saved-places', { ...ownerSession, origin: COMPANION });
   assert.equal(cplaces.status, 200);
   assert.equal(cplaces.json.places[0].name, 'Token Creek');
   assert.equal(cplaces.json.places[0].notes, 'Invented note');
   assert.equal(cplaces.json.places[0].user_id, undefined);
-  assert.deepEqual((await call('GET', '/api/companion/saved-places', { cookie: 'other-session', origin: COMPANION })).json.places, []);
+  assert.deepEqual((await call('GET', '/api/companion/saved-places', { cookie: 'b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2', origin: COMPANION })).json.places, []);
   // Companion writes: Origin must be exactly Companion, JSON only
   assert.equal((await call('POST', '/api/companion/trips/owner-trip/checkins', { ...ownerSession, body: { lat: -30, lng: 150 } })).status, 403);
   assert.equal((await call('POST', '/api/companion/trips/owner-trip/checkins', { ...ownerSession, origin: 'https://evil.example', body: { lat: -30, lng: 150 } })).status, 403);

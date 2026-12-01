@@ -67,10 +67,10 @@ function buildDatabase() {
 }
 
 const sessions = {
-  'owner-token': { user: { id: 'owner' }, expiresAt: Date.now() + 600000 },
-  'other-token': { user: { id: 'other' }, expiresAt: Date.now() + 600000 },
-  'blocked-token': { user: { id: 'blocked' }, expiresAt: Date.now() + 600000 },
-  'expired-token': { user: { id: 'owner' }, expiresAt: Date.now() - 1000 }
+  'a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1': { user: { id: 'owner' }, expiresAt: Date.now() + 600000 },
+  'b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2': { user: { id: 'other' }, expiresAt: Date.now() + 600000 },
+  'c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3': { user: { id: 'blocked' }, expiresAt: Date.now() + 600000 },
+  'e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5': { user: { id: 'owner' }, expiresAt: Date.now() - 1000 }
 };
 
 const samplePlace = {
@@ -120,7 +120,7 @@ const samplePlace = {
   const ownerRowCount = () => db.prepare("SELECT COUNT(*) AS n FROM saved_places WHERE user_id = 'owner'").get().n;
 
   // Owner creates a place with every field.
-  const created = await call('POST', '/api/saved-places', { token: 'owner-token', body: samplePlace });
+  const created = await call('POST', '/api/saved-places', { token: 'a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1', body: samplePlace });
   assert.equal(created.status, 201, JSON.stringify(created.json));
   const place = created.json.place;
   assert.ok(place.id);
@@ -140,52 +140,52 @@ const samplePlace = {
     ['GET', placePath], ['PUT', placePath, { name: 'Hijacked' }], ['DELETE', placePath]
   ];
   for (const [method, url, body] of routes) {
-    for (const auth of [{}, { token: 'not-a-session' }, { token: 'expired-token' }, { cookie: 'forged' }]) {
+    for (const auth of [{}, { token: 'not-a-session' }, { token: 'e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5' }, { cookie: 'forged' }]) {
       const res = await call(method, url, { ...auth, body });
       assert.equal(res.status, 401, `${method} ${url} ${JSON.stringify(auth)} must be 401`);
       assert.equal(JSON.stringify(res.json).includes('Test Creek'), false);
     }
-    const blocked = await call(method, url, { token: 'blocked-token', body });
+    const blocked = await call(method, url, { token: 'c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3', body });
     assert.equal(blocked.status, 403, `${method} ${url} blocked account must be 403`);
   }
 
   // Another signed-in user can't list, read, edit or delete the owner's place.
-  const otherList = await call('GET', '/api/saved-places', { token: 'other-token' });
+  const otherList = await call('GET', '/api/saved-places', { token: 'b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2' });
   assert.equal(otherList.status, 200);
   assert.deepEqual(otherList.json.places, [], 'other user sees none of the owner places');
-  const otherExport = await call('GET', '/api/saved-places/export', { token: 'other-token' });
+  const otherExport = await call('GET', '/api/saved-places/export', { token: 'b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2' });
   assert.deepEqual(otherExport.json.places, []);
-  assert.equal((await call('GET', placePath, { token: 'other-token' })).status, 404);
-  assert.equal((await call('PUT', placePath, { token: 'other-token', body: { name: 'Hijacked' } })).status, 404);
-  assert.equal((await call('DELETE', placePath, { token: 'other-token' })).status, 404);
+  assert.equal((await call('GET', placePath, { token: 'b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2' })).status, 404);
+  assert.equal((await call('PUT', placePath, { token: 'b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2', body: { name: 'Hijacked' } })).status, 404);
+  assert.equal((await call('DELETE', placePath, { token: 'b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2' })).status, 404);
   const otherImport = await call('POST', '/api/saved-places/import', {
-    token: 'other-token', body: { places: [{ ...samplePlace, id: place.id, name: 'Import hijack' }] }
+    token: 'b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2', body: { places: [{ ...samplePlace, id: place.id, name: 'Import hijack' }] }
   });
   assert.equal(otherImport.status, 200);
   assert.equal(otherImport.json.created, 1, 'a foreign id becomes a new place for the importer');
   assert.equal(otherImport.json.updated, 0);
-  const stillOwner = await call('GET', placePath, { token: 'owner-token' });
+  const stillOwner = await call('GET', placePath, { token: 'a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1' });
   assert.equal(stillOwner.status, 200);
   assert.equal(stillOwner.json.place.name, 'Test Creek Camp', 'owner place untouched by other user');
   assert.equal(ownerRowCount(), 1);
 
   // Waypoint links must belong to the same user.
   const foreignLink = await call('POST', '/api/saved-places', {
-    token: 'other-token', body: { ...samplePlace, trip_id: 'owner-trip', waypoint_id: 'owner-wp' }
+    token: 'b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2', body: { ...samplePlace, trip_id: 'owner-trip', waypoint_id: 'owner-wp' }
   });
   assert.equal(foreignLink.status, 404, 'cannot link another user waypoint');
   const ownLink = await call('PUT', placePath, {
-    token: 'owner-token', body: { trip_id: 'owner-trip', waypoint_id: 'owner-wp' }
+    token: 'a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1', body: { trip_id: 'owner-trip', waypoint_id: 'owner-wp' }
   });
   assert.equal(ownLink.status, 200);
   assert.equal(ownLink.json.place.waypoint_id, 'owner-wp');
   assert.equal((await call('PUT', placePath, {
-    token: 'owner-token', body: { trip_id: 'owner-trip', waypoint_id: 'other-wp' }
+    token: 'a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1', body: { trip_id: 'owner-trip', waypoint_id: 'other-wp' }
   })).status, 404, 'cannot link a waypoint from another trip');
-  assert.equal((await call('PUT', placePath, { token: 'owner-token', body: { waypoint_id: 'owner-wp', trip_id: null } })).status, 400);
+  assert.equal((await call('PUT', placePath, { token: 'a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1', body: { waypoint_id: 'owner-wp', trip_id: null } })).status, 400);
 
   // Partial update keeps other fields.
-  const updated = await call('PUT', placePath, { token: 'owner-token', body: { rating: 5, notes: 'Even better.' } });
+  const updated = await call('PUT', placePath, { token: 'a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1', body: { rating: 5, notes: 'Even better.' } });
   assert.equal(updated.status, 200);
   assert.equal(updated.json.place.rating, 5);
   assert.equal(updated.json.place.name, 'Test Creek Camp');
@@ -199,46 +199,46 @@ const samplePlace = {
     { ...samplePlace, cost_amount: -1 }, { ...samplePlace, tags: [1] }, { ...samplePlace, notes: 'x'.repeat(10001) }
   ];
   for (const body of invalid) {
-    assert.equal((await call('POST', '/api/saved-places', { token: 'owner-token', body })).status, 400, JSON.stringify(body).slice(0, 80));
+    assert.equal((await call('POST', '/api/saved-places', { token: 'a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1', body })).status, 400, JSON.stringify(body).slice(0, 80));
   }
   assert.equal(ownerRowCount(), 1, 'invalid writes store nothing');
 
   // Export and import round trip: same ids update, new records are created.
-  const exported = await call('GET', '/api/saved-places/export', { token: 'owner-token' });
+  const exported = await call('GET', '/api/saved-places/export', { token: 'a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1' });
   assert.equal(exported.json.kind, 'ride-saved-places');
   assert.equal(exported.json.schemaVersion, 1);
   assert.equal(exported.json.places.length, 1);
   const file = exported.json;
   file.places[0].notes = 'Edited offline.';
   file.places.push({ name: 'Sample Library Desk', type: 'work', lat: -33.1, lng: 151.2, tags: ['wifi'] });
-  const imported = await call('POST', '/api/saved-places/import', { token: 'owner-token', body: file });
+  const imported = await call('POST', '/api/saved-places/import', { token: 'a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1', body: file });
   assert.equal(imported.status, 200, JSON.stringify(imported.json));
   assert.equal(imported.json.updated, 1);
   assert.equal(imported.json.created, 1);
-  const afterImport = await call('GET', '/api/saved-places', { token: 'owner-token' });
+  const afterImport = await call('GET', '/api/saved-places', { token: 'a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1' });
   assert.equal(afterImport.json.places.length, 2);
   assert.equal(afterImport.json.places.find(p => p.id === place.id).notes, 'Edited offline.');
   const badImport = await call('POST', '/api/saved-places/import', {
-    token: 'owner-token', body: { places: [{ name: 'Fine', lat: 0, lng: 0 }, { name: 'Broken', lat: 200, lng: 0 }] }
+    token: 'a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1', body: { places: [{ name: 'Fine', lat: 0, lng: 0 }, { name: 'Broken', lat: 200, lng: 0 }] }
   });
   assert.equal(badImport.status, 400, 'one bad record rejects the whole import');
   assert.equal(ownerRowCount(), 2, 'rejected import writes nothing');
   assert.equal((await call('POST', '/api/saved-places/import', {
-    token: 'owner-token', body: { kind: 'something-else', places: [] }
+    token: 'a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1', body: { kind: 'something-else', places: [] }
   })).status, 400);
 
   // Deleting a linked waypoint or trip leaves the place in place.
   db.exec("DELETE FROM trips WHERE id = 'owner-trip'");
-  assert.equal((await call('GET', placePath, { token: 'owner-token' })).status, 200, 'places outlive trips');
+  assert.equal((await call('GET', placePath, { token: 'a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1' })).status, 200, 'places outlive trips');
 
   // Owner delete, then it is gone.
-  assert.equal((await call('DELETE', placePath, { token: 'owner-token' })).status, 200);
-  assert.equal((await call('GET', placePath, { token: 'owner-token' })).status, 404);
-  assert.equal((await call('DELETE', placePath, { token: 'owner-token' })).status, 404);
+  assert.equal((await call('DELETE', placePath, { token: 'a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1' })).status, 200);
+  assert.equal((await call('GET', placePath, { token: 'a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1' })).status, 404);
+  assert.equal((await call('DELETE', placePath, { token: 'a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1' })).status, 404);
 
   // Account purge removes the user's saved places and only theirs.
   const otherBefore = db.prepare("SELECT COUNT(*) AS n FROM saved_places WHERE user_id = 'other'").get().n;
-  assert.equal((await call('POST', '/api/user/purge', { token: 'owner-token' })).status, 200);
+  assert.equal((await call('POST', '/api/user/purge', { token: 'a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1' })).status, 200);
   assert.equal(ownerRowCount(), 0);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM saved_places WHERE user_id = 'other'").get().n, otherBefore);
 

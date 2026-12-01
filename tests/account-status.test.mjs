@@ -24,7 +24,7 @@ function ctx(status, { noRow = false, dbThrows = false } = {}) {
     RIDE_TRIP_PLANNER_SESSIONS: { get: async () => ({ user: { id: 'u1' }, expiresAt: Date.now() + 60000 }), delete: async () => {} },
     RIDE_TRIP_PLANNER_DB: { prepare: () => ({ bind: () => ({ first: async () => { if (dbThrows) throw new Error('no column'); return noRow ? null : { status }; } }) }) },
   };
-  const request = new Request('https://ride.incitat.io/api/trips', { headers: { Authorization: 'Bearer tok' } });
+  const request = new Request('https://ride.incitat.io/api/trips', { headers: { Authorization: 'Bearer cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc' } });
   return { request, env };
 }
 

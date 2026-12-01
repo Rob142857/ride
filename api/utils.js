@@ -112,6 +112,23 @@ export function isPersonalAccessToken(authHeader) {
 /**
  * Authentication middleware
  */
+/**
+ * A session token is exactly what createSession makes: 256 random bits as 64 lower-case hex characters. Anything else is
+ * not a session and must never reach KV: the sessions namespace also holds rate-limit counters, OAuth state and registries
+ * (a cookie named like one of those keys used to be passed straight to get() and delete()).
+ */
+export const SESSION_TOKEN_PATTERN = /^[0-9a-f]{64}$/;
+
+/** The value of the cookie named exactly ride_session (not x_ride_session), or null. */
+export function readSessionCookie(cookieHeader) {
+  for (const part of String(cookieHeader || '').split(';')) {
+    const eq = part.indexOf('=');
+    if (eq < 0) continue;
+    if (part.slice(0, eq).trim() === 'ride_session') return part.slice(eq + 1).trim();
+  }
+  return null;
+}
+
 export async function requireAuth(context) {
   const { request, env } = context;
   
@@ -129,15 +146,18 @@ export async function requireAuth(context) {
     token = authHeader.slice(7);
   } else {
     // Check cookie
-    const cookies = request.headers.get('Cookie') || '';
-    const match = cookies.match(/ride_session=([^;]+)/);
-    if (match) {
-      token = match[1];
+    const cookieToken = readSessionCookie(request.headers.get('Cookie'));
+    if (cookieToken) {
+      token = cookieToken;
       fromCookie = true;
     }
   }
   
   if (!token) {
+    return errorResponse('Unauthorized', 401);
+  }
+  if (!SESSION_TOKEN_PATTERN.test(token)) {
+    // not a session token: never look it up (the namespace holds other keys)
     return errorResponse('Unauthorized', 401);
   }
 
@@ -194,8 +214,9 @@ export async function requireAuth(context) {
     // Continue to next handler (return nothing)
     return;
   } catch (error) {
+    // a failed KV read must not sign people out: it is a fault on our side, not a bad session
     console.error('Auth error:', error);
-    return errorResponse('Authentication failed', 401);
+    return errorResponse('Could not verify session. Try again shortly.', 503);
   }
 }
 
@@ -206,7 +227,7 @@ export async function optionalAuth(context) {
   const { request, env } = context;
   
   // Get token from Authorization header or cookie
-  let token = null;
+  let token;
   
   const authHeader = request.headers.get('Authorization');
   if (isPersonalAccessToken(authHeader)) {
@@ -216,16 +237,12 @@ export async function optionalAuth(context) {
   if (authHeader?.startsWith('Bearer ')) {
     token = authHeader.slice(7);
   } else {
-    const cookies = request.headers.get('Cookie') || '';
-    const match = cookies.match(/ride_session=([^;]+)/);
-    if (match) {
-      token = match[1];
-    }
+    token = readSessionCookie(request.headers.get('Cookie'));
   }
   
-  if (!token) {
+  if (!token || !SESSION_TOKEN_PATTERN.test(token)) {
     context.user = null;
-    return; // Continue without auth
+    return; // Continue without auth (and never look up something that is not a session token)
   }
   
   try {
