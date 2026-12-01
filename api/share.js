@@ -69,10 +69,11 @@ export const ShareHandler = {
       'SELECT id, title, content, tags, created_at FROM journal_entries WHERE trip_id = ? AND is_private = 0 ORDER BY created_at DESC'
     ).bind(trip.id).all();
 
-    // Public attachments only
+    // Public attachments only. A photo that belongs to a journal entry is only as public as that entry: a photo on a private
+    // entry stays private even when the photo's own flag is 0 (attachments default to public on upload).
     const attachments = await env.RIDE_TRIP_PLANNER_DB.prepare(
-      'SELECT id, filename, original_name, mime_type, caption, is_cover, journal_entry_id, waypoint_id FROM attachments WHERE trip_id = ? AND is_private = 0 ORDER BY is_cover DESC, created_at DESC'
-    ).bind(trip.id).all();
+      'SELECT id, filename, original_name, mime_type, caption, is_cover, journal_entry_id, waypoint_id FROM attachments WHERE trip_id = ? AND is_private = 0 AND (journal_entry_id IS NULL OR journal_entry_id IN (SELECT id FROM journal_entries WHERE trip_id = ? AND is_private = 0)) ORDER BY is_cover DESC, created_at DESC'
+    ).bind(trip.id, trip.id).all();
 
     // Route data
     const routeData = await env.RIDE_TRIP_PLANNER_DB.prepare(

@@ -109,13 +109,16 @@ export const AttachmentsHandler = {
     const { env, params, user } = context;
 
     const attachment = await env.RIDE_TRIP_PLANNER_DB.prepare(
-      'SELECT a.*, t.user_id, t.is_public as trip_is_public FROM attachments a JOIN trips t ON a.trip_id = t.id WHERE a.id = ?'
+      'SELECT a.*, t.user_id, t.is_public as trip_is_public, j.is_private AS journal_is_private FROM attachments a JOIN trips t ON a.trip_id = t.id LEFT JOIN journal_entries j ON j.id = a.journal_entry_id WHERE a.id = ?'
     ).bind(params.id).first();
 
     if (!attachment) return errorResponse('Attachment not found', 404);
 
     const isOwner = user && user.id === attachment.user_id;
-    const isPubliclyAccessible = attachment.trip_is_public && !attachment.is_private;
+    // Public only if the trip is shared, the file is not private, and (when it belongs to a journal entry) that entry is public.
+    // An entry that cannot be found counts as private: fail closed.
+    const entryIsPublic = !attachment.journal_entry_id || (attachment.journal_is_private !== null && Number(attachment.journal_is_private) === 0);
+    const isPubliclyAccessible = attachment.trip_is_public && !attachment.is_private && entryIsPublic;
 
     if (!isOwner && !isPubliclyAccessible) {
       return errorResponse('Attachment not found', 404);
@@ -130,7 +133,7 @@ export const AttachmentsHandler = {
     const headers = new Headers();
     headers.set('Content-Type', attachment.mime_type);
     headers.set('Content-Length', attachment.size_bytes);
-    headers.set('Cache-Control', attachment.is_private ? 'private, no-store' : 'public, max-age=86400');
+    headers.set('Cache-Control', attachment.is_private ? 'private, no-store' : 'public, max-age=300');
     headers.set('X-Content-Type-Options', 'nosniff');
     headers.set('Content-Security-Policy', "default-src 'none'; sandbox");
     headers.set('Cross-Origin-Resource-Policy', 'same-site');
