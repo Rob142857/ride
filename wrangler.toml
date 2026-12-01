@@ -41,3 +41,12 @@ ADMIN_EMAILS = "robert.evans@rmesolutions.com.au,admin@incitat.io"
 # MCP server at /mcp (personal access tokens with the mcp.connect scope).
 # "false" keeps /mcp a plain 404. See docs/mcp.md before turning it on.
 MCP_ENABLED = "true"
+
+# Logging (Vesta 1 Dec): ON, but the automatic invocation logs (which keep visitor IP and location) are OFF; our own code logs one line, no IPs, no bodies.
+[observability]
+enabled = true
+head_sampling_rate = 1
+
+[observability.logs]
+enabled = true
+invocation_logs = false

@@ -58,7 +58,7 @@ export const PlacesHandler = {
     if (query.length > 200) return errorResponse('Query too long', 400);
     if ((lat === null) !== (lng === null)) return errorResponse('lat and lng go together', 400);
     // A map that was panned around the world reports a longitude outside -180..180: wrap it, never refuse it.
-    if (lat !== null && !(Number.isFinite(Number(lat)) && Math.abs(Number(lat)) <= 90 && Number.isFinite(Number(lng)))) {
+    if (lat !== null && !(lat.trim() !== '' && lng.trim() !== '' && Number.isFinite(Number(lat)) && Math.abs(Number(lat)) <= 90 && Number.isFinite(Number(lng)))) {
       return errorResponse('Invalid location', 400);
     }
     if (lng !== null) lng = String(((Number(lng) + 180) % 360 + 360) % 360 - 180);

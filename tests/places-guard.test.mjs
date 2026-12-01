@@ -24,7 +24,7 @@ test('an empty query costs nothing: no counters, no Google call', async () => {
 
 test('bad lat, lng, radius, region and over-long query are 400 and cost nothing', async () => {
   const { env, kv, calls } = setup();
-  for (const qs of ['q=a&lat=1', 'q=a&lat=999&lng=1', 'q=a&lat=x&lng=1', 'q=a&radius=0', 'q=a&radius=99999999', 'q=a&radius=-5', 'q=a&region=Australia', 'q=' + 'x'.repeat(201)]) {
+  for (const qs of ['q=a&lat=&lng=', 'q=a&lat=1&lng=', 'q=a&lat=1', 'q=a&lat=999&lng=1', 'q=a&lat=x&lng=1', 'q=a&radius=0', 'q=a&radius=99999999', 'q=a&radius=-5', 'q=a&region=Australia', 'q=' + 'x'.repeat(201)]) {
     assert.equal((await ask(env, qs)).status, 400, qs);
   }
   assert.equal(kv.size, 0);
