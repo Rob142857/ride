@@ -44,6 +44,27 @@ export const PlacesHandler = {
       return errorResponse('Places search not configured', 503);
     }
 
+    // Validate first: a bad or empty request must cost nothing (it used to burn quota before the check).
+    const url = new URL(request.url);
+    const query = (url.searchParams.get('q') || '').trim();
+    const lat = url.searchParams.get('lat');
+    let lng = url.searchParams.get('lng');
+    const radius = url.searchParams.get('radius') || '50000';
+    const region = url.searchParams.get('region') || '';
+
+    if (!query) {
+      return errorResponse('Missing query', 400);
+    }
+    if (query.length > 200) return errorResponse('Query too long', 400);
+    if ((lat === null) !== (lng === null)) return errorResponse('lat and lng go together', 400);
+    // A map that was panned around the world reports a longitude outside -180..180: wrap it, never refuse it.
+    if (lat !== null && !(Number.isFinite(Number(lat)) && Math.abs(Number(lat)) <= 90 && Number.isFinite(Number(lng)))) {
+      return errorResponse('Invalid location', 400);
+    }
+    if (lng !== null) lng = String(((Number(lng) + 180) % 360 + 360) % 360 - 180);
+    if (!/^\d{1,5}$/.test(radius) || Number(radius) < 1 || Number(radius) > 50000) return errorResponse('Invalid radius', 400);
+    if (region && !/^[a-zA-Z]{2}$/.test(region)) return errorResponse('Invalid region', 400);
+
     // --- Per-user weekly rate limit ---
     const userId = context.user?.id;
     if (userId) {
@@ -60,17 +81,6 @@ export const PlacesHandler = {
     const mc = monthlyCounterKey();
     const monthCount = parseInt(await env.RIDE_TRIP_PLANNER_SESSIONS.get(mc.key) || '0', 10);
     await env.RIDE_TRIP_PLANNER_SESSIONS.put(mc.key, String(monthCount + 1), { expirationTtl: mc.ttl });
-
-    const url = new URL(request.url);
-    const query = (url.searchParams.get('q') || '').trim();
-    const lat = url.searchParams.get('lat');
-    const lng = url.searchParams.get('lng');
-    const radius = url.searchParams.get('radius') || '50000';
-    const region = url.searchParams.get('region') || '';
-
-    if (!query) {
-      return errorResponse('Missing query', 400);
-    }
 
     const apiUrl = new URL('https://maps.googleapis.com/maps/api/place/textsearch/json');
     apiUrl.searchParams.set('query', query);
@@ -95,7 +105,8 @@ export const PlacesHandler = {
 
     if (data?.status && !['OK', 'ZERO_RESULTS'].includes(data.status)) {
       console.error('Places API error:', data.status, data?.error_message);
-      return errorResponse(`Places search unavailable: ${data.status}${data.error_message ? ' – ' + data.error_message : ''}`, 502);
+      // Google's own wording stays in our log, not in the reply
+      return errorResponse('Place search is unavailable right now', 502);
     }
 
     const results = (data?.results || []).slice(0, 12).map((place) => ({
