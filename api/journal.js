@@ -103,9 +103,16 @@ export const JournalHandler = {
     const trip = await verifyTripOwnership(env, params.tripId, user.id);
     if (!trip) return errorResponse('Trip not found', 404);
 
-    await env.RIDE_TRIP_PLANNER_DB.prepare(
-      'DELETE FROM journal_entries WHERE id = ? AND trip_id = ?'
-    ).bind(params.id, params.tripId).run();
+    // Deleting an entry sets its photos' journal_entry_id to NULL (ON DELETE SET NULL), and a photo with no entry and
+    // is_private = 0 is public. So photos of a PRIVATE entry are made private first, in the same batch as the delete.
+    await env.RIDE_TRIP_PLANNER_DB.batch([
+      env.RIDE_TRIP_PLANNER_DB.prepare(
+        'UPDATE attachments SET is_private = 1 WHERE journal_entry_id = ? AND trip_id = ? AND EXISTS (SELECT 1 FROM journal_entries WHERE id = ? AND trip_id = ? AND is_private = 1)'
+      ).bind(params.id, params.tripId, params.id, params.tripId),
+      env.RIDE_TRIP_PLANNER_DB.prepare(
+        'DELETE FROM journal_entries WHERE id = ? AND trip_id = ?'
+      ).bind(params.id, params.tripId)
+    ]);
 
     return jsonResponse({ success: true });
   }

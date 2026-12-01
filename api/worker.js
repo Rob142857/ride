@@ -214,6 +214,7 @@ async function getTripMeta(env, shortCode) {
               t.cover_image_url, t.cover_focus_x, t.cover_focus_y,
               (SELECT COUNT(*) FROM waypoints WHERE trip_id = t.id) AS waypoint_count,
               (SELECT a.id FROM attachments a WHERE a.trip_id = t.id AND a.is_private = 0
+                AND (a.journal_entry_id IS NULL OR a.journal_entry_id IN (SELECT j.id FROM journal_entries j WHERE j.trip_id = t.id AND j.is_private = 0))
                 ORDER BY a.is_cover DESC, a.created_at DESC LIMIT 1) AS cover_attachment_id,
               rd.distance
        FROM trips t

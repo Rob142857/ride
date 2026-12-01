@@ -73,3 +73,38 @@ test('direct URL: the owner always gets their own files', async () => {
   for (const id of ['a-priv-entry', 'a-orphan', 'a-own-private', 'a-pub-entry']) assert.equal((await fetchAs(id, { id: 'owner' })).status, 200, id);
   assert.equal((await fetchAs('a-priv-entry', { id: 'someone-else' })).status, 404);
 });
+
+// Deleting an entry sets its photos' journal_entry_id to NULL (ON DELETE SET NULL, as in production). A photo of a
+// PRIVATE entry must stay private then; a photo of a public entry keeps its public flag.
+import { JournalHandler } from '../api/journal.js';
+
+function makeFkDb() {
+  const db = new DatabaseSync(':memory:');
+  db.exec(`
+    PRAGMA foreign_keys = ON;
+    CREATE TABLE trips (id TEXT PRIMARY KEY, user_id TEXT, name TEXT, short_code TEXT, is_public INTEGER DEFAULT 0, version INTEGER DEFAULT 1, updated_at TEXT, settings TEXT);
+    CREATE TABLE journal_entries (id TEXT PRIMARY KEY, trip_id TEXT, title TEXT, content TEXT, is_private INTEGER DEFAULT 1);
+    CREATE TABLE attachments (id TEXT PRIMARY KEY, trip_id TEXT, journal_entry_id TEXT REFERENCES journal_entries(id) ON DELETE SET NULL, is_private INTEGER DEFAULT 0, storage_key TEXT, mime_type TEXT, size_bytes INTEGER, original_name TEXT);
+    INSERT INTO trips (id, user_id, name, short_code, is_public) VALUES ('t1', 'owner', 'Invented loop', 'abc123', 1);
+    INSERT INTO journal_entries VALUES ('j-priv', 't1', 'p', 'secret', 1), ('j-pub', 't1', 'q', 'hello', 0);
+    INSERT INTO attachments VALUES ('a-priv', 't1', 'j-priv', 0, 'k', 'image/jpeg', 1, 'x.jpg'), ('a-pub', 't1', 'j-pub', 0, 'k', 'image/jpeg', 1, 'y.jpg');
+  `);
+  const stmt = (sql) => { const s = db.prepare(sql); return { bind: (...v) => ({ first: async () => s.get(...v) ?? null, all: async () => ({ results: s.all(...v) }), run: async () => { s.run(...v); return {}; }, _run: () => s.run(...v) }) }; };
+  return { db, prepare: stmt, batch: async (list) => { db.exec('BEGIN'); try { for (const q of list) q._run(); db.exec('COMMIT'); } catch (e) { db.exec('ROLLBACK'); throw e; } return []; } };
+}
+
+test('deleting a private entry keeps its photos private; deleting a public entry does not', async () => {
+  const d = makeFkDb();
+  const env2 = { RIDE_TRIP_PLANNER_DB: d, RIDE_TRIP_PLANNER_ATTACHMENTS: r2 };
+  for (const id of ['j-priv', 'j-pub']) {
+    const res = await JournalHandler.deleteJournalEntry({ env: env2, user: { id: 'owner' }, params: { tripId: 't1', id } });
+    assert.equal(res.status, 200, id);
+  }
+  const rows = Object.fromEntries(d.db.prepare('SELECT id, journal_entry_id, is_private FROM attachments').all().map((r) => [r.id, r]));
+  assert.equal(rows['a-priv'].journal_entry_id, null);
+  assert.equal(rows['a-priv'].is_private, 1, 'photo of a deleted PRIVATE entry stays private');
+  assert.equal(rows['a-pub'].is_private, 0, 'photo of a deleted public entry is unchanged');
+  // and it is not served to the public afterwards
+  const pub = await AttachmentsHandler.getAttachment({ env: env2, params: { id: 'a-priv' }, user: null });
+  assert.equal(pub.status, 404);
+});
