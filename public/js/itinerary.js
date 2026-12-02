@@ -325,6 +325,48 @@
     };
   }
 
+  /**
+   * The legs of a planned trip as their own list. A leg is stored on its ARRIVAL stop (stop.leg = the leg INTO that stop); this
+   * derives one object per leg: its date is the arrival stop's arrivalDate, "from" is the previous stop, km and hours come from
+   * stop.leg. Status against `today` (YYYY-MM-DD): done (before today), today, next (the first one after today), later
+   * (the rest), unscheduled (no date). Nothing is stored: it is recalculated from the stops every time.
+   */
+  function buildLegs(stops, today) {
+    const list = Array.isArray(stops) ? stops : [];
+    const legs = [];
+    for (let i = 1; i < list.length; i += 1) {
+      const stop = list[i];
+      const km = Number(stop?.leg?.distanceKm);
+      if (!stop || !stop.leg || !Number.isFinite(km) || km < 0) continue;
+      const previous = list[i - 1];
+      if (!previous) continue;
+      const hours = Number(stop.leg.durationHours);
+      legs.push({
+        id: String(previous.id ?? i - 1) + '>' + String(stop.id ?? i),
+        index: legs.length + 1,
+        date: validDate(stop.arrivalDate) ? stop.arrivalDate : null,
+        from: String(previous.name ?? ''),
+        to: String(stop.name ?? ''),
+        fromStopId: previous.id ?? null,
+        toStopId: stop.id ?? null,
+        distanceKm: km,
+        durationHours: Number.isFinite(hours) && stop.leg.durationHours !== undefined && stop.leg.durationHours !== null ? hours : null,
+        status: 'later',
+      });
+    }
+    const day = validDate(today) ? today : null;
+    let nextSet = false;
+    for (const leg of legs) {
+      if (!leg.date) leg.status = 'unscheduled';
+      else if (!day) leg.status = 'later';
+      else if (leg.date < day) leg.status = 'done';
+      else if (leg.date === day) leg.status = 'today';
+      else if (!nextSet) { leg.status = 'next'; nextSet = true; }
+      else leg.status = 'later';
+    }
+    return legs;
+  }
+
   return { normalize, validate, recalculate, previewExtendStay, fuelForDistance, addDays, validDate,
-    fixedAnchorChanges, draftChanges, stopDateChanges, preparePlanningUpdate, planningUpdatePreview };
+    fixedAnchorChanges, draftChanges, stopDateChanges, preparePlanningUpdate, planningUpdatePreview, buildLegs };
 })(); })(typeof window !== 'undefined' ? window : globalThis);

@@ -145,6 +145,7 @@
         summary.append(textNode('p', `Optional: ${next.name} · ${formatNumber(next.distanceKm)} km · ${formatNumber(next.durationHours)}h · ${money(next.fuelCost ?? model().fuelForDistance(next.distanceKm || 0, plan.fuel).cost)} fuel${next.confirmed ? '' : ' · not confirmed'}`, 'itinerary-muted'));
       }
       this.renderMessages(el('itineraryStatus'), result);
+      this.renderLegs(plan);
       const stopList = el('itineraryStops');
       stopList.replaceChildren();
       let runningCost = 0;
@@ -153,6 +154,29 @@
         const fuel = model().fuelForDistance(Number(leg.distanceKm || 0), plan.fuel);
         runningCost += Number(fuel.cost || 0) + Number(stop.camp?.nightlyCost || 0) * Number(stop.plannedNights || 0);
         stopList.append(this.renderStop(stop, index, fuel, runningCost));
+      });
+    },
+
+    // Each leg between two stops as its own card: date, from, to, km, and where it is (done / today / next / later).
+    renderLegs(plan) {
+      const section = el('itineraryLegsSection');
+      const list = el('itineraryLegs');
+      if (!section || !list) return;
+      const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Australia/Sydney' }).format(new Date());
+      const legs = model().buildLegs(plan.stops, today);
+      list.replaceChildren();
+      section.hidden = legs.length === 0;
+      const label = { done: 'Done', today: 'Today', next: 'Next', later: 'Later', unscheduled: 'No date' };
+      legs.forEach(leg => {
+        const item = textNode('li', '', 'itinerary-leg itinerary-leg-' + leg.status);
+        const route = textNode('div', '', 'itinerary-leg-route');
+        route.append(textNode('strong', leg.from + ' → ' + leg.to));
+        const meta = textNode('div', '', 'itinerary-leg-meta');
+        meta.append(textNode('span', leg.date ? dateLabel(leg.date) : 'No date yet'));
+        meta.append(textNode('span', formatNumber(leg.distanceKm) + ' km'));
+        if (leg.durationHours != null) meta.append(textNode('span', formatNumber(leg.durationHours) + ' h'));
+        item.append(route, meta, textNode('span', label[leg.status] || leg.status, 'itinerary-leg-status'));
+        list.append(item);
       });
     },
 
