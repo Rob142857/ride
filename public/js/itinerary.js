@@ -336,11 +336,13 @@
     const legs = [];
     for (let i = 1; i < list.length; i += 1) {
       const stop = list[i];
-      const km = Number(stop?.leg?.distanceKm);
+      const rawKm = stop?.leg?.distanceKm;
+      const km = typeof rawKm === 'number' || (typeof rawKm === 'string' && rawKm.trim() !== '') ? Number(rawKm) : NaN;
       if (!stop || !stop.leg || !Number.isFinite(km) || km < 0) continue;
       const previous = list[i - 1];
       if (!previous) continue;
-      const hours = Number(stop.leg.durationHours);
+      const rawHours = stop.leg.durationHours;
+      const hours = typeof rawHours === 'number' || (typeof rawHours === 'string' && rawHours.trim() !== '') ? Number(rawHours) : NaN;
       legs.push({
         id: String(previous.id ?? i - 1) + '>' + String(stop.id ?? i),
         index: legs.length + 1,
@@ -350,18 +352,19 @@
         fromStopId: previous.id ?? null,
         toStopId: stop.id ?? null,
         distanceKm: km,
-        durationHours: Number.isFinite(hours) && stop.leg.durationHours !== undefined && stop.leg.durationHours !== null ? hours : null,
+        durationHours: Number.isFinite(hours) && hours >= 0 ? hours : null,
         status: 'later',
       });
     }
+    // A stop with no leg makes no leg: the next leg's "from" is simply the stop before it (a leg-less stop is not a jump).
     const day = validDate(today) ? today : null;
-    let nextSet = false;
+    let nextDate = null; // every leg on the first date after today is "next" (day stops give several legs one date)
     for (const leg of legs) {
       if (!leg.date) leg.status = 'unscheduled';
       else if (!day) leg.status = 'later';
       else if (leg.date < day) leg.status = 'done';
       else if (leg.date === day) leg.status = 'today';
-      else if (!nextSet) { leg.status = 'next'; nextSet = true; }
+      else if (nextDate === null || leg.date === nextDate) { leg.status = 'next'; nextDate = leg.date; }
       else leg.status = 'later';
     }
     return legs;

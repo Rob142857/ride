@@ -63,3 +63,6 @@
 .itinerary-leg-today .itinerary-leg-status { color: #e0a73a; }
 .itinerary-leg-next .itinerary-leg-status { color: #7fb4ff; }
 .itinerary-leg-later .itinerary-leg-status, .itinerary-leg-unscheduled .itinerary-leg-status { color: #aab0c6; }
+.itinerary-leg-route, .itinerary-leg-meta { min-width: 0; }
+.itinerary-leg-route strong { overflow-wrap: anywhere; }
+.itinerary-leg-done .itinerary-leg-meta { color: #d8dcea; }

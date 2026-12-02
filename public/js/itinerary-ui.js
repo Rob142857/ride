@@ -162,6 +162,8 @@
       const section = el('itineraryLegsSection');
       const list = el('itineraryLegs');
       if (!section || !list) return;
+      // an old cached script next to a new page must not break the rest of the itinerary
+      if (typeof model().buildLegs !== 'function') { section.hidden = true; return; }
       const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Australia/Sydney' }).format(new Date());
       const legs = model().buildLegs(plan.stops, today);
       list.replaceChildren();

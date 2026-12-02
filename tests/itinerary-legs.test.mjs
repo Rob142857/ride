@@ -78,6 +78,10 @@ test('a zero-km leg is kept (a day stop), the dates after a recalculation still 
   const legs = model.buildLegs(calculated.stops, '2026-12-02');
   assert.equal(legs.length, 5);
   assert.ok(legs.every((l) => l.from && l.to));
+  // after recalculate each date is the arrival date of that leg's own arrival stop (start 28 Nov, nights as planned)
+  const stopsAfter = calculated.stops;
+  assert.deepEqual(legs.map((l) => l.date), stopsAfter.slice(1).map((s) => s.arrivalDate));
+  assert.equal(legs[0].date, '2026-11-28');
   const zero = plan().stops;
   zero[1] = { ...zero[1], leg: { distanceKm: 0 } };
   assert.equal(model.buildLegs(zero, '2026-12-02')[0].distanceKm, 0);
@@ -90,4 +94,34 @@ test('the list is derived every time: the same stops give the same legs and the 
   const b = model.buildLegs(stops, '2026-12-02');
   assert.deepEqual(a, b);
   assert.equal(JSON.stringify(stops), before);
+});
+
+test('legs on the same future date (day stops) are all "next"; the following date is "later"', () => {
+  const stops = [
+    { id: 'a', name: 'A', arrivalDate: '2026-12-01' },
+    { id: 'b', name: 'B', arrivalDate: '2026-12-05', leg: { distanceKm: 10 } },
+    { id: 'c', name: 'C', arrivalDate: '2026-12-05', leg: { distanceKm: 20 } },
+    { id: 'd', name: 'D', arrivalDate: '2026-12-06', leg: { distanceKm: 30 } },
+  ];
+  assert.deepEqual(model.buildLegs(stops, '2026-12-02').map((l) => l.status), ['next', 'next', 'later']);
+});
+
+test('null, empty or boolean distances and hours make no leg and no hours, never zero by accident', () => {
+  const mk = (leg) => [{ id: 'a', name: 'A' }, { id: 'b', name: 'B', arrivalDate: '2026-12-05', leg }];
+  for (const bad of [{ distanceKm: null }, { distanceKm: '' }, { distanceKm: '  ' }, { distanceKm: true }, { distanceKm: undefined }, { distanceKm: [] }]) {
+    assert.deepEqual(model.buildLegs(mk(bad), '2026-12-02'), [], JSON.stringify(bad));
+  }
+  const ok = model.buildLegs(mk({ distanceKm: '12.5', durationHours: '' }), '2026-12-02');
+  assert.equal(ok[0].distanceKm, 12.5);
+  assert.equal(ok[0].durationHours, null);
+  assert.equal(model.buildLegs(mk({ distanceKm: 5, durationHours: -2 }), '2026-12-02')[0].durationHours, null);
+});
+
+test('a stop with no leg is skipped: the next leg starts from the stop before it', () => {
+  const stops = [
+    { id: 'a', name: 'A' }, { id: 'b', name: 'B', arrivalDate: '2026-12-03' },
+    { id: 'c', name: 'C', arrivalDate: '2026-12-05', leg: { distanceKm: 40 } },
+  ];
+  const legs = model.buildLegs(stops, '2026-12-02');
+  assert.deepEqual(legs.map((l) => [l.from, l.to]), [['B', 'C']]);
 });
