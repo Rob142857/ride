@@ -36,7 +36,10 @@ function d1(db) {
   };
 }
 
-/** The tables these handlers read, as production has them before the 12 Dec migration, plus the trip version triggers. */
+/**
+ * The tables these handlers read, shaped like live ride-db before the 12 Dec migration. Like production (12 Dec
+ * review, M3), there is NO trigger that bumps trips.version: the only trips trigger is the is_public check.
+ */
 function baseDatabase() {
   const db = new DatabaseSync(':memory:');
   db.exec('PRAGMA foreign_keys = ON');
@@ -58,10 +61,6 @@ function baseDatabase() {
     CREATE TABLE route_data (id TEXT PRIMARY KEY, trip_id TEXT, coordinates TEXT, steps TEXT, distance REAL, duration REAL);
     CREATE TABLE alternative_routes (id TEXT PRIMARY KEY, trip_id TEXT, route_index INTEGER, name TEXT, summary TEXT, color TEXT,
       distance_meters REAL, duration_seconds REAL, is_selected INTEGER, is_visible INTEGER, coordinates TEXT, steps TEXT, created_at TEXT);
-    CREATE TRIGGER trg_trips_updated AFTER UPDATE ON trips FOR EACH ROW WHEN OLD.updated_at = NEW.updated_at
-    BEGIN UPDATE trips SET updated_at = datetime('now'), version = version + 1 WHERE id = NEW.id; END;
-    CREATE TRIGGER trg_waypoints_insert_bump AFTER INSERT ON waypoints FOR EACH ROW
-    BEGIN UPDATE trips SET updated_at = datetime('now'), version = version + 1 WHERE id = NEW.trip_id; END;
     CREATE TRIGGER trg_trips_is_public_update BEFORE UPDATE OF is_public ON trips WHEN NEW.is_public NOT IN (0, 1)
     BEGIN SELECT RAISE(ABORT, 'is_public must be 0 or 1'); END;
   `);
@@ -660,4 +659,44 @@ test('migrations: one ALTER per file; the script applies once and a second run c
   const odd = baseDatabase();
   odd.exec('ALTER TABLE trips ADD COLUMN private_locked TEXT');
   await assert.rejects(applyRideImport(sqliteRun(odd)), /STOP 02_trips_private_locked\.sql/);
+});
+
+// ------------------------------------------------------------------ review fixes (12 Dec)
+test('settings: the live key routing is accepted, so an exported trip carrying it imports (B1)', async () => {
+  const s = await setup();
+  const routing = { profile: 'driving', avoidTolls: false };
+  const viaSession = await s.session('POST', '/api/trips', { name: 'Imported', settings: { routing, routingProfile: 'driving', waypoint_order: [] } });
+  assert.equal(viaSession.status, 201, JSON.stringify(viaSession.json));
+  const planner = await s.makeToken(['itinerary:write']);
+  assert.equal((await s.call('POST', '/api/trips', { token: planner.secret, body: { name: 'Imported', settings: { routing } } })).status, 201);
+});
+
+test('version: adopt and unlock bump trips.version by one in their own UPDATE (no trigger); append does not', async () => {
+  const s = await setup();
+  const track = await s.makeToken(TRACK);
+  const v = id => s.row('SELECT version FROM trips WHERE id = ?', id).version;
+  const before = v('empty-trip');
+  assert.equal((await s.call('POST', '/api/track-trips', { token: track.secret, body: { name: 'X', external_id: 'adopt-v', adopt_id: 'empty-trip' } })).status, 200);
+  assert.equal(v('empty-trip'), before + 1);
+  assert.equal((await push(s, track, 'empty-trip', points(5))).status, 201);
+  assert.equal(v('empty-trip'), before + 1);
+  assert.equal((await s.session('POST', '/api/trips/empty-trip/unlock')).status, 200);
+  assert.equal(v('empty-trip'), before + 2);
+  assert.equal(s.row("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'trigger' AND sql LIKE '%version = version + 1%'").n, 0);
+});
+
+test('find: a trips:write token without trips:read gets only the id and state of a found trip', async () => {
+  const s = await setup();
+  const writer = await s.makeToken(['trips:write', 'track:write']);
+  s.db.exec(`UPDATE trips SET external_id = 'ext-plan', description = 'Private words' WHERE id = 'private-trip'`);
+  const found = await s.call('POST', '/api/track-trips', { token: writer.secret, body: { name: 'X', external_id: 'ext-plan' } });
+  assert.equal(found.status, 200);
+  assert.deepEqual(Object.keys(found.json.trip).sort(), ['created_by_this_token', 'external_id', 'id', 'is_public', 'name', 'private_locked', 'short_code', 'short_url']);
+  assert.equal(found.json.trip.created_by_this_token, false);
+  assert.doesNotMatch(found.text, /Private words|settings/);
+  const made = await s.call('POST', '/api/track-trips', { token: writer.secret, body: { name: 'Mine', external_id: 'ext-new' } });
+  assert.equal(made.status, 201);
+  assert.equal(made.json.trip.created_by_this_token, true);
+  const reader = await s.makeToken(TRACK);
+  assert.equal((await s.call('POST', '/api/track-trips', { token: reader.secret, body: { name: 'X', external_id: 'ext-plan' } })).json.trip.description, 'Private words');
 });

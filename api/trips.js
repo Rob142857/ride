@@ -8,7 +8,7 @@ import { safeJsonParse, orderWaypointsWithTripSettings, parseIfMatchVersion, con
 import { serializeOwnedJourney, serializeTrip } from './journey.js';
 import { expandCoordinates, encodeRoute, assertRowSize } from './route-codec.js';
 import { validateTripSettings, checkSettingsKeys } from './itinerary-validation.js';
-import { sameOriginWrite } from './api-tokens.js';
+import { sameOriginWrite, tokenHasScope } from './api-tokens.js';
 import { TRACK_TRIPS_PER_TOKEN_DAY, ADOPTIONS_PER_TOKEN_DAY, tokenTripsToday, tokenAdoptionsToday, retryAfterSeconds } from './limits.js';
 
 // Cover images: https URL or Ride's own /api/attachments/ path, max 500 chars. The page
@@ -49,6 +49,21 @@ function tooMany(message, oldest) {
   return response;
 }
 
+/**
+ * A track trip as POST /api/track-trips returns it. A token without trips:read
+ * (a trips:write-only token) gets only the id and state, never settings,
+ * descriptions or public fields of a trip it may not have made.
+ */
+function trackTripOut(trip, context) {
+  if (!context.apiToken || tokenHasScope(context, 'trips:read')) return serializeTrip(trip, context);
+  return {
+    id: trip.id, name: trip.name, external_id: trip.external_id ?? null,
+    is_public: Number(trip.is_public ?? 0) ? 1 : 0, private_locked: Number(trip.private_locked ?? 0) ? 1 : 0,
+    created_by_this_token: (trip.created_by_token_id ?? null) === context.apiToken.id,
+    short_code: null, short_url: null
+  };
+}
+
 export const UNLOCK_NOTICE = 'Unlocked. The trip stays private with no share link until you share it. A shared trip shows its name, route and public notes, but never a GPS track pushed by an access token.';
 
 /** Adopt an empty private trip as a track trip (design-v4 1.2 Adopt). */
@@ -64,7 +79,7 @@ async function adoptTrackTrip(context, body, tokenId) {
   const strip = row => { const { waypoint_rows: _w, journal_rows: _j, ...rest } = row; return rest; };
   // A retry of an adoption that already happened returns the trip unchanged.
   if (trip.external_id === body.external_id && (trip.created_by_token_id ?? null) === tokenId && trip.adopted_at) {
-    return jsonResponse({ trip: serializeTrip(strip(trip), context), created: false, adopted: true }, 200);
+    return jsonResponse({ trip: trackTripOut(strip(trip), context), created: false, adopted: true }, 200);
   }
   const refuse = reason => codedError('cannot_adopt', 409, `This trip cannot be adopted (${reason})`, { reason });
   if (Number(trip.is_public ?? 0) !== 0) return refuse('public');
@@ -82,7 +97,8 @@ async function adoptTrackTrip(context, body, tokenId) {
   try {
     // The conditions are repeated in the write, so a waypoint or share that lands in between still blocks it.
     result = await db.prepare(
-      `UPDATE trips SET external_id = ?, private_locked = 1, short_code = NULL, created_by_token_id = ?, adopted_at = ?
+      `UPDATE trips SET external_id = ?, private_locked = 1, short_code = NULL, created_by_token_id = ?, adopted_at = ?,
+              version = version + 1, updated_at = datetime('now')
        WHERE id = ? AND user_id = ? AND is_public = 0 AND external_id IS NULL
          AND NOT EXISTS (SELECT 1 FROM waypoints WHERE trip_id = ?) AND NOT EXISTS (SELECT 1 FROM journal_entries WHERE trip_id = ?)
          AND COALESCE(json_extract(CASE WHEN json_valid(settings) THEN settings ELSE '{}' END, '$.track_feeds_live'), 0) != 1`
@@ -93,7 +109,7 @@ async function adoptTrackTrip(context, body, tokenId) {
   }
   if (!Number(result?.meta?.changes || 0)) return refuse('changed');
   const saved = await db.prepare('SELECT * FROM trips WHERE id = ? AND user_id = ?').bind(trip.id, user.id).first();
-  return jsonResponse({ trip: serializeTrip(saved, context), created: false, adopted: true }, 200);
+  return jsonResponse({ trip: trackTripOut(saved, context), created: false, adopted: true }, 200);
 }
 
 export const TripsHandler = {
@@ -209,7 +225,7 @@ export const TripsHandler = {
     if (body.adopt_id !== undefined) return adoptTrackTrip(context, body, tokenId);
 
     const found = await byExternal();
-    if (found) return jsonResponse({ trip: serializeTrip(found, context), created: false }, 200);
+    if (found) return jsonResponse({ trip: trackTripOut(found, context), created: false }, 200);
 
     if (tokenId) {
       const made = await tokenTripsToday(env, tokenId);
@@ -226,7 +242,7 @@ export const TripsHandler = {
     const trip = await byExternal();
     if (!trip) throw new Error('Track trip insert left no row');
     const created = trip.id === id;
-    return jsonResponse({ trip: serializeTrip(trip, context), created }, created ? 201 : 200);
+    return jsonResponse({ trip: trackTripOut(trip, context), created }, created ? 201 : 200);
   },
 
   /**
@@ -238,7 +254,8 @@ export const TripsHandler = {
     if (csrf) return csrf;
     const { env, user, params } = context;
     const result = await env.RIDE_TRIP_PLANNER_DB.prepare(
-      'UPDATE trips SET private_locked = 0 WHERE id = ? AND user_id = ?'
+      // Bump version and updated_at here: production has no trips self-update trigger, and the open app must notice.
+      "UPDATE trips SET private_locked = 0, version = version + 1, updated_at = datetime('now') WHERE id = ? AND user_id = ?"
     ).bind(params.id, user.id).run();
     if (!Number(result?.meta?.changes || 0)) return errorResponse('Trip not found', 404);
     const trip = await env.RIDE_TRIP_PLANNER_DB.prepare('SELECT * FROM trips WHERE id = ? AND user_id = ?').bind(params.id, user.id).first();

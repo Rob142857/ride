@@ -7,10 +7,10 @@ const validDate = value => {
 
 /**
  * Trip settings keys Ride accepts (design-v4 1.1). Found in the app and API
- * code on 12 Dec 2026; B1 (the live keys) must be checked against this list
- * before deploy. track_feeds_live is session-only.
+ * code on 12 Dec 2026, plus `routing` (B1 on live data, 12 Dec review: routing,
+ * importState, itinerary, routingProfile, waypoint_order). track_feeds_live is session-only.
  */
-export const SETTINGS_KEYS = Object.freeze(['itinerary', 'track_feeds_live', 'waypoint_order', 'importState', 'share', 'routingProfile', 'fuelEnabled', 'fuelRate', 'fuelPrice']);
+export const SETTINGS_KEYS = Object.freeze(['itinerary', 'track_feeds_live', 'waypoint_order', 'importState', 'share', 'routing', 'routingProfile', 'fuelEnabled', 'fuelRate', 'fuelPrice']);
 
 const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 

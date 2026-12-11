@@ -72,8 +72,6 @@ export const ShareHandler = {
 
     if (!trip) return errorResponse('Trip not found or not shared', 404);
 
-
-
     // Get waypoints
     const waypoints = await env.RIDE_TRIP_PLANNER_DB.prepare(
       'SELECT id, name, lat, lng, type, sort_order FROM waypoints WHERE trip_id = ? ORDER BY sort_order'

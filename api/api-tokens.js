@@ -129,7 +129,7 @@ export async function audit(env, { tokenId, userId, method, route, status, reaso
         ).bind(...values, code).run();
         return;
       } catch (error) {
-        if (!/reason/.test(String(error?.message || ''))) throw error;
+        if (!/no such column: reason|has no column named reason/.test(String(error?.message || ''))) throw error;
       }
     }
     await env.RIDE_TRIP_PLANNER_DB.prepare(

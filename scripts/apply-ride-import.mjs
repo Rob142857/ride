@@ -15,7 +15,7 @@
 // then deploy code only after it ends with PASS. Rob's yes is needed before it touches ride-db.
 // Needs CLOUDFLARE_API_TOKEN (D1 edit) and CLOUDFLARE_ACCOUNT_ID in the environment. Prints schema only, never rows.
 import { readFileSync, readdirSync } from 'node:fs';
-import { join, dirname } from 'node:path';
+import { join, dirname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const MIGRATION_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'api', 'migrations', '2026-12-12_ride_import');
@@ -134,6 +134,8 @@ async function main() {
   console.log(`PASS: ${result.applied.length} applied, ${result.skipped.length} skipped`);
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+// Run when started as a script. Matched by file name, not full path: on Windows a drive-letter case or
+// short-path difference made the full-path test fail silently (exit 0, no PASS line). Always ends with PASS or FAIL.
+if (process.argv[1] && basename(process.argv[1]).toLowerCase() === basename(fileURLToPath(import.meta.url)).toLowerCase()) {
   main().catch(error => { console.error(`FAIL: ${error.message}`); process.exit(1); });
 }
