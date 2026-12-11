@@ -23,6 +23,9 @@ import { JournalHandler } from './journal.js';
 import { RideLogsHandler } from './ride-logs.js';
 import { SavedPlacesHandler, PLACE_TYPES } from './saved-places.js';
 import { safeJsonParse } from './handler-utils.js';
+import { importEnabled } from './import-flag.js';
+import { EXTERNAL_ID_PATTERN } from './trips.js';
+import { TRACK_POINTS_PER_CALL } from './limits.js';
 
 export class ToolError extends Error {
   /**
@@ -188,7 +191,11 @@ function ok(result, { notFound = 'Not found', conflictHint } = {}) {
   if (status === 409 && json.conflict) throw conflictError(json, conflictHint);
   if (status === 404) throw new ToolError(`${json.error || notFound}. Check the id (list_trips, get_trip or the matching list tool).`, 404, 'not_found');
   if (status >= 500) throw new Error(`Handler failed with ${status}`);
-  throw new ToolError(json.error || `Ride refused this change (${status}).`, status, status === 409 ? 'conflict' : 'invalid');
+  // Track import handlers send a short code in `error` and the words in `message`.
+  const code = typeof json.error === 'string' && /^[a-z][a-z0-9_]{1,63}$/.test(json.error) ? json.error : null;
+  const words = json.message || json.error || `Ride refused this change (${status}).`;
+  const extra = [json.key && `key ${json.key}`, json.field && `field ${json.field}`, json.index !== undefined && `point ${json.index}`, json.reason && `reason ${json.reason}`].filter(Boolean);
+  throw new ToolError(`${words}${code ? ` (${code}${extra.length ? `, ${extra.join(', ')}` : ''})` : ''}`, status, code || (status === 409 ? 'conflict' : 'invalid'));
 }
 
 function tripSummary(trip) {
@@ -200,7 +207,8 @@ function tripSummary(trip) {
     created_at: trip.created_at ?? null,
     updated_at: trip.updated_at ?? null,
     is_public: !!trip.is_public,
-    short_url: trip.short_url ?? null
+    // The REST handlers already strip it (serializeTrip); a locked trip never shows one here either.
+    short_url: Number(trip.private_locked ?? 0) === 1 ? null : (trip.short_url ?? null)
   };
 }
 
@@ -228,7 +236,7 @@ function rideLogSummary(log) {
     ended_at: log.ended_at ?? null,
     distance_km: Number.isFinite(metres) && log.distance_meters !== null ? Math.round(metres / 10) / 100 : null,
     duration_min: Number.isFinite(seconds) && log.duration_seconds !== null ? Math.round(seconds / 6) / 10 : null,
-    point_count: Array.isArray(log.track) ? log.track.length : 0,
+    point_count: Array.isArray(log.track) ? log.track.length : Number(log.point_count ?? 0),
     journal_entry_id: log.journal_entry_id ?? null
   };
 }
@@ -680,18 +688,63 @@ export const TOOLS = [
     }
   },
 
+  // ----- track import (design-v4 1.5): only while API_IMPORT_ENABLED is "true".
+  // No tool here can publish, share, unlock, delete or set settings.
+  {
+    name: 'create_track_trip',
+    title: 'Find or create a private track trip',
+    description: 'Find your private track trip by external_id, or create it (locked private, never shared, no settings). With adopt_id, turn one of your empty private trips (no waypoints, no journal) into that track trip. Returns the trip and created true or false. The stored name never changes.',
+    scopes: [['trips.write']],
+    enabled: importEnabled,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    inputSchema: input({
+      name: str(200, { minLength: 1, description: 'Trip name, used only when the trip is created' }),
+      external_id: str(128, { pattern: EXTERNAL_ID_PATTERN.source, description: 'Your stable id for this track trip (letters, digits, . _ : -)' }),
+      adopt_id: str(100, { minLength: 1, description: 'Optional: an empty private trip of yours to adopt' })
+    }, ['name', 'external_id']),
+    outputSchema: output({ trip: tripSummarySchema, external_id: { type: 'string' }, created: { type: 'boolean' }, adopted: { type: 'boolean' } }, ['trip', 'created']),
+    async run(tc, args) {
+      const json = ok(await invoke(tc, TripsHandler.createTrackTrip, { method: 'POST', body: pick(args, ['name', 'external_id', 'adopt_id']) }), { notFound: 'Trip not found' });
+      const trip = tripSummary(json.trip);
+      const structured = { trip, external_id: String(json.trip.external_id ?? args.external_id), created: !!json.created, adopted: !!json.adopted };
+      return { structured, text: `${json.created ? 'Created' : (json.adopted ? 'Adopted' : 'Found')} track trip ${trip.name} (id ${trip.id}).` };
+    }
+  },
+  {
+    name: 'append_track',
+    title: 'Append GPS points to a track trip',
+    description: `Add GPS points (oldest first, at most ${TRACK_POINTS_PER_CALL}) to a private track trip this token created. Points at or before the last stored time are skipped, so sending the same points again is safe. Each t is ISO 8601 with Z or an offset, no more than 5 minutes ahead or 30 days old. Location history: use it only for what the user asked.`,
+    scopes: [['track.write', 'trips.write']],
+    enabled: importEnabled,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    inputSchema: input({
+      trip_id: TRIP_ID,
+      points: list(input({ t: ISO_TIME, lat: LAT, lng: LNG }, ['t', 'lat', 'lng']), { minItems: 1, maxItems: TRACK_POINTS_PER_CALL })
+    }, ['trip_id', 'points']),
+    outputSchema: output({
+      received: { type: 'integer' }, inserted: { type: 'integer' }, duplicates: { type: 'integer' }, skipped_before_mark: { type: 'integer' },
+      last_t: orNull({ type: 'string' }), log_id: orNull({ type: 'string' })
+    }, ['received', 'inserted', 'duplicates', 'skipped_before_mark']),
+    async run(tc, args) {
+      const json = ok(await invoke(tc, RideLogsHandler.appendTrack, { method: 'POST', params: { tripId: args.trip_id }, body: { points: args.points } }), { notFound: 'Trip not found' });
+      const structured = pick(json, ['received', 'inserted', 'duplicates', 'skipped_before_mark', 'last_t', 'log_id']);
+      return { structured, text: `Received ${json.received}, inserted ${json.inserted}, duplicates ${json.duplicates}, skipped ${json.skipped_before_mark}.` };
+    }
+  },
+
   // ----- ride logs
   {
     name: 'list_ride_logs',
     title: 'List ride logs',
-    description: 'Recorded rides for a trip (summary only: times, km, minutes, point count; no GPS track). Oldest first, 100 per page.',
+    description: 'Recorded rides for a trip (summary only: times, km, minutes, point count; no GPS track). Oldest first, 100 per page (10 on a track trip).',
     scopes: [['ridelogs.read']],
     annotations: READ,
     inputSchema: input({ trip_id: TRIP_ID, cursor: CURSOR }, ['trip_id']),
     outputSchema: output({ logs: list(rideLogSummarySchema), next_cursor: orNull({ type: 'string' }) }, ['logs', 'next_cursor']),
     async run(tc, args) {
       const offset = decodeCursor(args.cursor);
-      const json = ok(await invoke(tc, RideLogsHandler.listRideLogs, { params: { tripId: args.trip_id }, query: { offset } }), { notFound: 'Trip not found' });
+      // Metadata only (summary=1): no GPS points are read. Track trips page at 10.
+      const json = ok(await invoke(tc, RideLogsHandler.listRideLogs, { params: { tripId: args.trip_id }, query: { offset, summary: 1 } }), { notFound: 'Trip not found' });
       const logs = (json.logs || []).map(rideLogSummary);
       return {
         structured: { logs, next_cursor: json.next_offset === null || json.next_offset === undefined ? null : encodeCursor(json.next_offset) },
@@ -842,8 +895,14 @@ export const TOOLS = [
 
 const BY_NAME = new Map(TOOLS.map(tool => [tool.name, tool]));
 
-export function findTool(name) {
-  return typeof name === 'string' ? BY_NAME.get(name) || null : null;
+export function findTool(name, env) {
+  const tool = typeof name === 'string' ? BY_NAME.get(name) || null : null;
+  return tool && toolEnabled(tool, env) ? tool : null;
+}
+
+/** A tool with `enabled(env)` exists only while that returns true (the track import tools need API_IMPORT_ENABLED). */
+function toolEnabled(tool, env) {
+  return typeof tool.enabled !== 'function' || tool.enabled(env);
 }
 
 /** True when one of the tool's scope sets is fully granted. */
@@ -852,8 +911,8 @@ export function toolAllowed(tool, granted) {
 }
 
 /** The tools these scopes allow, in fixed order. */
-export function visibleTools(granted) {
-  return TOOLS.filter(tool => toolAllowed(tool, granted));
+export function visibleTools(granted, env) {
+  return TOOLS.filter(tool => toolEnabled(tool, env) && toolAllowed(tool, granted));
 }
 
 /** The public definition for tools/list. */

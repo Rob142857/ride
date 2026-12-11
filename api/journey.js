@@ -9,6 +9,26 @@
 import { BASE_URL } from './utils.js';
 import { safeJsonParse } from './handler-utils.js';
 import { expandCoordinates, uniqueRouteChoices } from './route-codec.js';
+import { tokenHasScope } from './api-tokens.js';
+
+/**
+ * The one place a trip row (or owned journey) is shaped for its owner's
+ * callers (design-v4 1.1). short_code and short_url are removed when the trip
+ * is private_locked (every caller) or the caller's token holds track:write.
+ * An itinerary token still gets short_url on an unlocked trip. is_public and
+ * private_locked are always present.
+ */
+export function serializeTrip(trip, context) {
+  if (!trip || typeof trip !== 'object') return trip;
+  const out = { ...trip, is_public: Number(trip.is_public ?? 0) ? 1 : 0, private_locked: Number(trip.private_locked ?? 0) ? 1 : 0 };
+  if (out.private_locked || tokenHasScope(context, 'track:write')) {
+    out.short_code = null;
+    out.short_url = null;
+  } else {
+    out.short_url = out.short_code ? `${BASE_URL}/${out.short_code}` : null;
+  }
+  return out;
+}
 
 export function getJourneySettings(settings) {
   return safeJsonParse(settings || '{}', {});

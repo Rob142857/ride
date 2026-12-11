@@ -24,6 +24,7 @@ import { CompanionLiveHandler } from './companion-live.js';
 import { DevicesHandler, DeviceIngestHandler, deviceServerError } from './devices.js';
 import { cors, jsonResponse, errorResponse, requireAuth, requireAdminUser, optionalAuth, BASE_URL } from './utils.js';
 import { handleMcpRequest, mcpEnabled } from './mcp.js';
+import { importEnabled } from './import-flag.js';
 import { handleHealth } from './health.js';
 import { buildCsp, makeNonce } from './csp.js';
 
@@ -77,6 +78,29 @@ router.delete('/api/devices/:id', DevicesHandler.revoke);
 router.post('/api/device/fixes', DeviceIngestHandler.fixes);
 router.get('/api/device/osmand', DeviceIngestHandler.osmand);
 router.post('/api/device/osmand', DeviceIngestHandler.osmand);
+
+// Trip version check: id, version, updated_at and track_version (MAX of pushed
+// track segment end times) for the current user's trips. Used by the client to
+// poll for stale data without fetching full trip payloads. Registered before
+// /api/trips/:id so "versions" is not read as a trip id.
+router.get('/api/trips/versions', requireAuth, async (context) => {
+  const { env, user } = context;
+  const rows = await env.RIDE_TRIP_PLANNER_DB.prepare(
+    `SELECT t.id, t.version, t.updated_at,
+            (SELECT MAX(r.track_end_ms) FROM ride_logs r WHERE r.trip_id = t.id) AS track_version
+     FROM trips t WHERE t.user_id = ?`
+  ).bind(user.id).all();
+  return jsonResponse({ trips: rows.results });
+});
+
+// Track import (design-v4 1.2, 1.3): token routes off unless API_IMPORT_ENABLED
+// is "true" (then a plain 404, as if absent). Every token request is audited.
+const importGate = (context) => (importEnabled(context.env) ? undefined : errorResponse('Not found', 404));
+router.post('/api/track-trips', importGate, scoped('trips:write', TripsHandler.createTrackTrip, { auditAll: true }));
+router.post('/api/trips/:tripId/track', importGate, scoped('track:write', RideLogsHandler.appendTrack, { auditAll: true }));
+// Session only (never a token): unlock a track trip, and delete one ride log or segment.
+router.post('/api/trips/:id/unlock', requireAuth, TripsHandler.unlockTrip);
+router.delete('/api/trips/:tripId/ride-logs/:logId', requireAuth, RideLogsHandler.deleteRideLog);
 
 // Trip routes (protected). scoped(scope, handler) accepts the owner's session or
 // a personal access token with that scope; plain requireAuth refuses tokens.
@@ -179,16 +203,6 @@ router.get('/api/_build', () => {
   });
 });
 
-// Trip version check — returns just id+version for the current user's trips.
-// Used by the client to poll for stale data without fetching full trip payloads.
-router.get('/api/trips/versions', requireAuth, async (context) => {
-  const { env, user } = context;
-  const rows = await env.RIDE_TRIP_PLANNER_DB.prepare(
-    'SELECT id, version, updated_at FROM trips WHERE user_id = ?'
-  ).bind(user.id).all();
-  return jsonResponse({ trips: rows.results });
-});
-
 // 404 for unmatched API routes
 router.all('/api/*', () => errorResponse('Not found', 404));
 
@@ -219,7 +233,7 @@ async function getTripMeta(env, shortCode) {
               rd.distance
        FROM trips t
        LEFT JOIN route_data rd ON rd.trip_id = t.id
-       WHERE t.short_code = ? AND t.is_public = 1`
+       WHERE t.short_code = ? AND t.is_public = 1 AND t.private_locked = 0`
     ).bind(shortCode).first();
     if (!trip) return null;
 

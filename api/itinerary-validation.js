@@ -5,6 +5,41 @@ const validDate = value => {
   return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
 };
 
+/**
+ * Trip settings keys Ride accepts (design-v4 1.1). Found in the app and API
+ * code on 12 Dec 2026; B1 (the live keys) must be checked against this list
+ * before deploy. track_feeds_live is session-only.
+ */
+export const SETTINGS_KEYS = Object.freeze(['itinerary', 'track_feeds_live', 'waypoint_order', 'importState', 'share', 'routingProfile', 'fuelEnabled', 'fuelRate', 'fuelPrice']);
+
+const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+/**
+ * Settings keys check. Returns null, or { error: 'invalid_settings', key, message }.
+ * - A key not on SETTINGS_KEYS is refused, except an unchanged copy of a key
+ *   already stored on this trip (`stored`): the app sends the whole settings
+ *   object back on every save, so an older key it cannot remove must not block
+ *   the save. A new or changed unknown key is always refused.
+ * - track_feeds_live is refused whenever a token makes the call (`apiToken`),
+ *   and must be true or false.
+ */
+export function checkSettingsKeys(settings, { apiToken = null, stored = null } = {}) {
+  if (!settings || typeof settings !== 'object' || Array.isArray(settings)) return null;
+  const refuse = (key, message) => ({ error: 'invalid_settings', key, message });
+  const storedObject = stored && typeof stored === 'object' && !Array.isArray(stored) ? stored : {};
+  for (const key of Object.keys(settings)) {
+    if (key === 'track_feeds_live') {
+      if (apiToken) return refuse(key, 'track_feeds_live can only be set from a signed-in Ride session');
+      if (typeof settings[key] !== 'boolean') return refuse(key, 'track_feeds_live must be true or false');
+      continue;
+    }
+    if (SETTINGS_KEYS.includes(key)) continue;
+    if (Object.prototype.hasOwnProperty.call(storedObject, key) && sameJson(storedObject[key], settings[key])) continue;
+    return refuse(key, `Unknown settings key: ${key.slice(0, 64)}`);
+  }
+  return null;
+}
+
 export function validateTripSettings(settings) {
   if (!settings || typeof settings !== 'object' || Array.isArray(settings)) return 'Settings must be an object';
   const plan = settings.itinerary;

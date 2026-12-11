@@ -9,7 +9,7 @@ import { AttachmentsHandler } from '../api/attachments.js';
 function makeDb() {
   const db = new DatabaseSync(':memory:');
   db.exec(`
-    CREATE TABLE trips (id TEXT PRIMARY KEY, user_id TEXT, name TEXT, short_code TEXT, is_public INTEGER DEFAULT 0, settings TEXT, version INTEGER DEFAULT 1, created_at TEXT, updated_at TEXT);
+    CREATE TABLE trips (id TEXT PRIMARY KEY, user_id TEXT, name TEXT, short_code TEXT, is_public INTEGER DEFAULT 0, private_locked INTEGER NOT NULL DEFAULT 0, settings TEXT, version INTEGER DEFAULT 1, created_at TEXT, updated_at TEXT);
     CREATE TABLE waypoints (id TEXT PRIMARY KEY, trip_id TEXT, name TEXT, lat REAL, lng REAL, type TEXT, sort_order INTEGER);
     CREATE TABLE journal_entries (id TEXT PRIMARY KEY, trip_id TEXT, title TEXT, content TEXT, tags TEXT, is_private INTEGER DEFAULT 1, created_at TEXT);
     CREATE TABLE attachments (id TEXT PRIMARY KEY, trip_id TEXT, journal_entry_id TEXT, waypoint_id TEXT, filename TEXT, original_name TEXT, mime_type TEXT, size_bytes INTEGER, storage_key TEXT, is_private INTEGER DEFAULT 0, is_cover INTEGER DEFAULT 0, caption TEXT, created_at TEXT DEFAULT '2026-01-01');

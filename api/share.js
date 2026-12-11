@@ -7,6 +7,35 @@ import { jsonResponse, errorResponse, generateShortCodeForId, BASE_URL } from '.
 import { verifyTripOwnership, orderWaypointsWithTripSettings } from './handler-utils.js';
 import { serializePublicJourney } from './journey.js';
 
+/** Give the trip a short code if it has none, and make it public. */
+async function shareTrip(env, trip, params) {
+  let shortCode = trip.short_code || generateShortCodeForId(trip.id);
+  if (!trip.short_code) {
+    let attempts = 0;
+    while (attempts < 3) {
+      try {
+        await env.RIDE_TRIP_PLANNER_DB.prepare(
+          'UPDATE trips SET short_code = ?, is_public = 1 WHERE id = ?'
+        ).bind(shortCode, params.id).run();
+        break;
+      } catch (error) {
+        if (error.message?.includes('UNIQUE constraint') && attempts < 2) {
+          attempts++;
+          shortCode = generateShortCodeForId(`${trip.id}:${attempts}`);
+          continue;
+        }
+        throw error;
+      }
+    }
+  } else {
+    await env.RIDE_TRIP_PLANNER_DB.prepare(
+      'UPDATE trips SET is_public = 1 WHERE id = ?'
+    ).bind(params.id).run();
+  }
+
+  return jsonResponse({ shareUrl: `${BASE_URL}/${shortCode}`, shortCode });
+}
+
 export const ShareHandler = {
   /**
    * Generate share link for trip (uses short code)
@@ -16,46 +45,34 @@ export const ShareHandler = {
 
     const trip = await verifyTripOwnership(env, params.id, user.id, true);
     if (!trip) return errorResponse('Trip not found', 404);
-
-    let shortCode = trip.short_code || generateShortCodeForId(trip.id);
-    if (!trip.short_code) {
-      let attempts = 0;
-      while (attempts < 3) {
-        try {
-          await env.RIDE_TRIP_PLANNER_DB.prepare(
-            'UPDATE trips SET short_code = ?, is_public = 1 WHERE id = ?'
-          ).bind(shortCode, params.id).run();
-          break;
-        } catch (error) {
-          if (error.message?.includes('UNIQUE constraint') && attempts < 2) {
-            attempts++;
-            shortCode = generateShortCodeForId(`${trip.id}:${attempts}`);
-            continue;
-          }
-          throw error;
-        }
-      }
-    } else {
-      await env.RIDE_TRIP_PLANNER_DB.prepare(
-        'UPDATE trips SET is_public = 1 WHERE id = ?'
-      ).bind(params.id).run();
+    // A locked track trip is never shared (design-v4 1.1); the trigger in
+    // migration 09 refuses the same UPDATE if this check is ever bypassed.
+    const lockedResponse = () => jsonResponse({ error: 'trip_private_locked', message: 'This trip is locked private. Unlock it in Ride before sharing it.' }, 409);
+    if (Number(trip.private_locked ?? 0) === 1) return lockedResponse();
+    try {
+      return await shareTrip(env, trip, params);
+    } catch (error) {
+      if (/trip_private_locked/.test(String(error?.message || ''))) return lockedResponse();
+      throw error;
     }
-
-    return jsonResponse({ shareUrl: `${BASE_URL}/${shortCode}`, shortCode });
   },
 
   /**
-   * Get shared trip by short code (public access - no auth required)
+   * Get shared trip by short code (public access - no auth required).
+   * Only a public, unlocked trip is served; a private or locked code gets the
+   * same 404 as an unknown one. Ride logs are never part of this payload, so a
+   * GPS track pushed by a token never shows here.
    */
   async getSharedTrip(context) {
     const { env, params } = context;
 
     const trip = await env.RIDE_TRIP_PLANNER_DB.prepare(
-      'SELECT * FROM trips WHERE short_code = ?'
+      'SELECT * FROM trips WHERE short_code = ? AND is_public = 1 AND private_locked = 0'
     ).bind(params.shortCode).first();
 
     if (!trip) return errorResponse('Trip not found or not shared', 404);
-    if (!trip.is_public) return errorResponse('Trip is not public', 403);
+
+
 
     // Get waypoints
     const waypoints = await env.RIDE_TRIP_PLANNER_DB.prepare(

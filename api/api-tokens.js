@@ -14,12 +14,15 @@
  */
 import { jsonResponse, errorResponse, generateId, parseBody, requireAuth, BASE_URL } from './utils.js';
 import { safeJsonParse } from './handler-utils.js';
+import { normalizeScopes, SCOPE_ALIASES } from './mcp-scopes.js';
 
 export const TOKEN_PREFIX = 'ride_pat_';
 // Colon scopes are the original REST names. Dot scopes follow the shared MCP
 // convention (<area>.<verb>): `account.read` lets an AI app see who the token
 // acts for, and `mcp.connect` is the opt-in that lets a token call /mcp at all.
-export const TOKEN_SCOPES = ['trips:read', 'itinerary:write', 'waypoints:rw', 'places:rw', 'fuel:rw', 'checkins:rw', 'ridelogs:read', 'journal:write', 'account.read', 'mcp.connect'];
+// trips:write and track:write (12 Dec 2026) are for the track import: create or
+// find a private track trip and append GPS points to it (design-v4 1.2, 1.3).
+export const TOKEN_SCOPES = ['trips:read', 'itinerary:write', 'waypoints:rw', 'places:rw', 'fuel:rw', 'checkins:rw', 'ridelogs:read', 'journal:write', 'trips:write', 'track:write', 'account.read', 'mcp.connect'];
 export const MAX_ACTIVE_TOKENS = 20;
 export const MAX_EXPIRY_DAYS = 365;
 export const DEFAULT_EXPIRY_DAYS = 90;
@@ -110,14 +113,63 @@ function publicToken(row) {
   };
 }
 
-export async function audit(env, { tokenId, userId, method, route, status }) {
+/**
+ * One audit row. `reason` is a short error code on a refusal (never content,
+ * coordinates, bodies or token values). It is written only when given, and a
+ * database without the reason column (migration 08 not applied) still gets the row.
+ */
+export async function audit(env, { tokenId, userId, method, route, status, reason }) {
+  const values = [generateId(), tokenId, userId, method, route.slice(0, 300), status ?? null, nowIso()];
+  const code = typeof reason === 'string' && reason ? reason.slice(0, 64) : null;
   try {
+    if (code) {
+      try {
+        await env.RIDE_TRIP_PLANNER_DB.prepare(
+          'INSERT INTO api_token_audit (id, token_id, user_id, method, route, status, created_at, reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+        ).bind(...values, code).run();
+        return;
+      } catch (error) {
+        if (!/reason/.test(String(error?.message || ''))) throw error;
+      }
+    }
     await env.RIDE_TRIP_PLANNER_DB.prepare(
       'INSERT INTO api_token_audit (id, token_id, user_id, method, route, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
-    ).bind(generateId(), tokenId, userId, method, route.slice(0, 300), status ?? null, nowIso()).run();
+    ).bind(...values).run();
   } catch (error) {
     console.error('Token audit write failed:', error?.message || error);
   }
+}
+
+/** True when the request's token carries `scope` (colon name, or its dot alias). Sessions: false. */
+export function tokenHasScope(context, scope) {
+  const scopes = context?.apiToken?.scopes;
+  if (!Array.isArray(scopes)) return false;
+  if (scopes.includes(scope)) return true;
+  const dots = SCOPE_ALIASES[scope];
+  if (!dots) return false;
+  const granted = normalizeScopes(scopes);
+  return dots.every(dot => granted.has(dot));
+}
+
+/**
+ * A second scope check inside a handler (design-v4 1.3: append needs track:write
+ * on the route and trips:write here). Sessions pass; a token without the scope
+ * gets 403 insufficient_scope.
+ */
+export function requireScope(context, scope) {
+  if (!context?.apiToken) return null;
+  if (tokenHasScope(context, scope)) return null;
+  return jsonResponse({ error: 'insufficient_scope', message: 'This token does not have the required scope', required_scope: scope }, 403);
+}
+
+/** The short error code of a refusal, for the audit reason. */
+async function refusalCode(response) {
+  if (!response || response.status < 400) return null;
+  try {
+    const body = await response.clone().json();
+    if (typeof body?.error === 'string' && /^[a-z][a-z0-9_]{1,63}$/.test(body.error)) return body.error;
+  } catch { /* not JSON */ }
+  return `http_${response.status}`;
 }
 
 /** Fixed one-minute window counter in D1. Returns the count for this window. */
@@ -179,7 +231,7 @@ export async function touchToken(context, tokenId) {
  * Authenticate a personal access token for one scope. Sets context.user and
  * context.apiToken, or returns a 401/403/429 Response.
  */
-async function authenticatePat(context, secret, scope) {
+async function authenticatePat(context, secret, scope, onRefusal = null) {
   const { env } = context;
   const verified = await verifyPat(env, secret);
   if (verified.status) return errorResponse(verified.message, verified.status);
@@ -189,10 +241,12 @@ async function authenticatePat(context, secret, scope) {
   if (count > RATE_LIMIT_PER_MINUTE) {
     const response = errorResponse('Rate limit exceeded. Try again in a minute.', 429);
     response.headers.set('Retry-After', String(60 - (Math.floor(Date.now() / 1000) % 60)));
+    if (onRefusal) await onRefusal(row, 429, 'rate_limited');
     return response;
   }
 
   if (!scopes.includes(scope)) {
+    if (onRefusal) await onRefusal(row, 403, 'insufficient_scope');
     return jsonResponse({ error: 'This token does not have the required scope', required_scope: scope }, 403);
   }
 
@@ -205,8 +259,11 @@ async function authenticatePat(context, secret, scope) {
 /**
  * Wrap a handler so it accepts either the owner's Ride session (all scopes) or
  * a personal access token that carries `scope`.
+ * `auditAll` (the track import routes, design-v4 1.7): every token request
+ * writes one audit row, including scope and rate refusals, with the error
+ * code as `reason` on any refusal.
  */
-export function scoped(scope, handler) {
+export function scoped(scope, handler, { auditAll = false } = {}) {
   if (!TOKEN_SCOPES.includes(scope)) throw new Error(`Unknown token scope: ${scope}`);
   return async (context) => {
     const { request, env } = context;
@@ -219,7 +276,11 @@ export function scoped(scope, handler) {
       return handler(context);
     }
 
-    const failure = await authenticatePat(context, secret, scope);
+    const routePath = () => (context.url || new URL(request.url)).pathname;
+    const onRefusal = auditAll
+      ? (row, status, reason) => audit(env, { tokenId: row.id, userId: row.user_id, method: request.method.toUpperCase(), route: routePath(), status, reason })
+      : null;
+    const failure = await authenticatePat(context, secret, scope, onRefusal);
     if (failure) return withoutCors(failure);
     let response;
     try {
@@ -229,10 +290,11 @@ export function scoped(scope, handler) {
       response = errorResponse('Internal server error', 500);
     }
     const method = request.method.toUpperCase();
-    if (WRITE_METHODS.has(method)) {
+    if (WRITE_METHODS.has(method) || auditAll) {
       await audit(env, {
         tokenId: context.apiToken.id, userId: context.user.id, method,
-        route: (context.url || new URL(request.url)).pathname, status: response.status
+        route: routePath(), status: response.status,
+        reason: auditAll ? await refusalCode(response) : undefined
       });
     }
     return withoutCors(response);

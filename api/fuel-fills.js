@@ -210,7 +210,8 @@ export async function fuelStatus(env, userId, trip) {
     `SELECT ${COLUMNS.join(', ')} FROM fuel_fills WHERE trip_id = ? AND user_id = ? ORDER BY filled_at DESC LIMIT 200`
   ).bind(trip.id, userId).all();
   const logs = await env.RIDE_TRIP_PLANNER_DB.prepare(
-    'SELECT started_at, ended_at, distance_meters FROM ride_logs WHERE trip_id = ? ORDER BY created_at DESC LIMIT 500'
+    // Pushed track segments (track_end_ms set) never change fuel distance (design-v4 1.6).
+    'SELECT started_at, ended_at, distance_meters FROM ride_logs WHERE trip_id = ? AND track_end_ms IS NULL ORDER BY created_at DESC LIMIT 500'
   ).bind(trip.id).all();
   const rows = (fills.results || []).map(serializeFill);
   const plan = safeJsonParse(trip.settings, {})?.itinerary || null;

@@ -3,11 +3,13 @@
  * Core CRUD operations for trips (trip-level only)
  */
 
-import { jsonResponse, errorResponse, generateId, generateShortCodeForId, parseBody, BASE_URL } from './utils.js';
+import { jsonResponse, errorResponse, generateId, generateShortCodeForId, parseBody } from './utils.js';
 import { safeJsonParse, orderWaypointsWithTripSettings, parseIfMatchVersion, conflictResponse, preconditionRequiredResponse } from './handler-utils.js';
-import { serializeOwnedJourney } from './journey.js';
+import { serializeOwnedJourney, serializeTrip } from './journey.js';
 import { expandCoordinates, encodeRoute, assertRowSize } from './route-codec.js';
-import { validateTripSettings } from './itinerary-validation.js';
+import { validateTripSettings, checkSettingsKeys } from './itinerary-validation.js';
+import { sameOriginWrite } from './api-tokens.js';
+import { TRACK_TRIPS_PER_TOKEN_DAY, ADOPTIONS_PER_TOKEN_DAY, tokenTripsToday, tokenAdoptionsToday, retryAfterSeconds } from './limits.js';
 
 // Cover images: https URL or Ride's own /api/attachments/ path, max 500 chars. The page
 // escapes it when written into meta tags; this keeps markup and other schemes out.
@@ -26,12 +28,88 @@ function isOwnImageUrl(value) {
  */
 const TOKEN_TRIPS_PER_DAY = 20;
 
+/** external_id for track trips: letters, digits and . _ : - (1 to 128). */
+export const EXTERNAL_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;
+const TRACK_TRIP_FIELDS = ['name', 'external_id', 'adopt_id'];
+const TRACK_ONLY_FIELDS = ['kind', 'external_id', 'adopt_id'];
+const nowIso = () => new Date().toISOString();
+
+/** A refusal with a short machine code in `error` (also the audit reason) and words in `message`. */
+export function codedError(code, status, message, extra = {}) {
+  return jsonResponse({ error: code, message, ...extra }, status);
+}
+
+function lockedTripError(error) {
+  return /trip_private_locked/.test(String(error?.message || ''));
+}
+
+function tooMany(message, oldest) {
+  const response = codedError('rate_limited', 429, message);
+  response.headers.set('Retry-After', String(retryAfterSeconds(oldest)));
+  return response;
+}
+
+export const UNLOCK_NOTICE = 'Unlocked. The trip stays private with no share link until you share it. A shared trip shows its name, route and public notes, but never a GPS track pushed by an access token.';
+
+/** Adopt an empty private trip as a track trip (design-v4 1.2 Adopt). */
+async function adoptTrackTrip(context, body, tokenId) {
+  const { env, user } = context;
+  const db = env.RIDE_TRIP_PLANNER_DB;
+  const trip = await db.prepare(
+    `SELECT t.*, (SELECT COUNT(*) FROM waypoints WHERE trip_id = t.id) AS waypoint_rows,
+            (SELECT COUNT(*) FROM journal_entries WHERE trip_id = t.id) AS journal_rows
+     FROM trips t WHERE t.id = ? AND t.user_id = ?`
+  ).bind(body.adopt_id, user.id).first();
+  if (!trip) return errorResponse('Trip not found', 404);
+  const strip = row => { const { waypoint_rows: _w, journal_rows: _j, ...rest } = row; return rest; };
+  // A retry of an adoption that already happened returns the trip unchanged.
+  if (trip.external_id === body.external_id && (trip.created_by_token_id ?? null) === tokenId && trip.adopted_at) {
+    return jsonResponse({ trip: serializeTrip(strip(trip), context), created: false, adopted: true }, 200);
+  }
+  const refuse = reason => codedError('cannot_adopt', 409, `This trip cannot be adopted (${reason})`, { reason });
+  if (Number(trip.is_public ?? 0) !== 0) return refuse('public');
+  if (trip.external_id !== null && trip.external_id !== undefined) return refuse('has_external_id');
+  if (Number(trip.waypoint_rows) > 0) return refuse('has_waypoints');
+  if (Number(trip.journal_rows) > 0) return refuse('has_journal');
+  if (safeJsonParse(trip.settings || '{}', {})?.track_feeds_live === true) return refuse('track_feeds_live');
+  if (tokenId) {
+    const adopted = await tokenAdoptionsToday(env, tokenId);
+    if (adopted.n >= ADOPTIONS_PER_TOKEN_DAY) return refuse('adoption_limit');
+  }
+  const taken = await db.prepare('SELECT id FROM trips WHERE user_id = ? AND external_id = ?').bind(user.id, body.external_id).first();
+  if (taken) return refuse('external_id_in_use');
+  let result;
+  try {
+    // The conditions are repeated in the write, so a waypoint or share that lands in between still blocks it.
+    result = await db.prepare(
+      `UPDATE trips SET external_id = ?, private_locked = 1, short_code = NULL, created_by_token_id = ?, adopted_at = ?
+       WHERE id = ? AND user_id = ? AND is_public = 0 AND external_id IS NULL
+         AND NOT EXISTS (SELECT 1 FROM waypoints WHERE trip_id = ?) AND NOT EXISTS (SELECT 1 FROM journal_entries WHERE trip_id = ?)
+         AND COALESCE(json_extract(CASE WHEN json_valid(settings) THEN settings ELSE '{}' END, '$.track_feeds_live'), 0) != 1`
+    ).bind(body.external_id, tokenId, nowIso(), trip.id, user.id, trip.id, trip.id).run();
+  } catch (error) {
+    if (/UNIQUE/i.test(String(error?.message || ''))) return refuse('external_id_in_use');
+    throw error;
+  }
+  if (!Number(result?.meta?.changes || 0)) return refuse('changed');
+  const saved = await db.prepare('SELECT * FROM trips WHERE id = ? AND user_id = ?').bind(trip.id, user.id).first();
+  return jsonResponse({ trip: serializeTrip(saved, context), created: false, adopted: true }, 200);
+}
+
 export const TripsHandler = {
   /**
    * List all trips for current user
    */
   async listTrips(context) {
     const { env, user } = context;
+    const url = context.url || (context.request ? new URL(context.request.url) : null);
+    const externalId = url?.searchParams.get('external_id');
+    if (externalId !== null && externalId !== undefined && !EXTERNAL_ID_PATTERN.test(externalId)) {
+      return codedError('invalid_external_id', 400, 'external_id must be 1 to 128 letters, digits, . _ : or -');
+    }
+    // The external_id filter sits inside WHERE user_id = ?, so it can only find the caller's own trips.
+    const filter = externalId ? ' AND t.external_id = ?' : '';
+    const binds = externalId ? [user.id, externalId] : [user.id];
 
     const trips = await env.RIDE_TRIP_PLANNER_DB.prepare(
       `SELECT t.*, 
@@ -39,14 +117,11 @@ export const TripsHandler = {
         (SELECT COUNT(*) FROM journal_entries WHERE trip_id = t.id) as journal_count,
         (SELECT COUNT(*) FROM attachments WHERE trip_id = t.id) as attachment_count
        FROM trips t 
-       WHERE t.user_id = ? 
+       WHERE t.user_id = ?${filter}
        ORDER BY t.updated_at DESC`
-    ).bind(user.id).all();
+    ).bind(...binds).all();
 
-    const results = (trips.results || []).map(t => ({
-      ...t,
-      short_url: t.short_code ? `${BASE_URL}/${t.short_code}` : null
-    }));
+    const results = (trips.results || []).map(t => serializeTrip(t, context));
 
     return jsonResponse({ trips: results });
   },
@@ -58,9 +133,15 @@ export const TripsHandler = {
     const { env, user, request } = context;
     const body = await parseBody(request);
 
+    if (body && typeof body === 'object' && !Array.isArray(body)) {
+      const trackField = TRACK_ONLY_FIELDS.find(key => Object.prototype.hasOwnProperty.call(body, key));
+      if (trackField) return codedError('unknown_field', 400, `${trackField} is not accepted here; track trips use POST /api/track-trips`, { field: trackField });
+    }
     if (!body?.name) {
       return errorResponse('Trip name is required');
     }
+    const keysError = checkSettingsKeys(body.settings, { apiToken: context.apiToken });
+    if (keysError) return codedError(keysError.error, 400, keysError.message, { key: keysError.key });
     if (context.apiToken) {
       const since = new Date(Date.now() - 86_400_000).toISOString();
       const made = await env.RIDE_TRIP_PLANNER_DB.prepare(
@@ -99,9 +180,69 @@ export const TripsHandler = {
     }
 
     const trip = await env.RIDE_TRIP_PLANNER_DB.prepare('SELECT * FROM trips WHERE id = ?').bind(id).first();
-    trip.short_url = `${BASE_URL}/${shortCode}`;
 
-    return jsonResponse({ trip }, 201);
+    return jsonResponse({ trip: serializeTrip(trip, context) }, 201);
+  },
+
+  /**
+   * POST /api/track-trips (design-v4 1.2): find or create a private, locked
+   * track trip by external_id, or adopt an empty private trip. Body is exactly
+   * { name, external_id, adopt_id? }; no settings, no short code, ever.
+   */
+  async createTrackTrip(context) {
+    const { env, user, request } = context;
+    const body = await parseBody(request);
+    if (!body || typeof body !== 'object' || Array.isArray(body)) return codedError('invalid_body', 400, 'A JSON object is required');
+    const unknown = Object.keys(body).find(key => !TRACK_TRIP_FIELDS.includes(key));
+    if (unknown) return codedError('unknown_field', 400, `Unknown field: ${unknown.slice(0, 64)}`, { field: unknown.slice(0, 64) });
+    if (typeof body.name !== 'string' || !body.name.trim() || body.name.length > 200) return codedError('invalid_name', 400, 'name must be 1 to 200 characters of text');
+    if (typeof body.external_id !== 'string' || !EXTERNAL_ID_PATTERN.test(body.external_id)) {
+      return codedError('invalid_external_id', 400, 'external_id must be 1 to 128 letters, digits, . _ : or -');
+    }
+    if (body.adopt_id !== undefined && (typeof body.adopt_id !== 'string' || !body.adopt_id || body.adopt_id.length > 100)) {
+      return codedError('invalid_adopt_id', 400, 'adopt_id must be a trip id');
+    }
+    const db = env.RIDE_TRIP_PLANNER_DB;
+    const tokenId = context.apiToken?.id ?? null;
+    const byExternal = () => db.prepare('SELECT * FROM trips WHERE user_id = ? AND external_id = ?').bind(user.id, body.external_id).first();
+
+    if (body.adopt_id !== undefined) return adoptTrackTrip(context, body, tokenId);
+
+    const found = await byExternal();
+    if (found) return jsonResponse({ trip: serializeTrip(found, context), created: false }, 200);
+
+    if (tokenId) {
+      const made = await tokenTripsToday(env, tokenId);
+      if (made.n >= TRACK_TRIPS_PER_TOKEN_DAY) return tooMany(`A token can create at most ${TRACK_TRIPS_PER_TOKEN_DAY} track trips a day`, made.oldest);
+    }
+
+    const id = generateId();
+    const now = nowIso();
+    await db.prepare(
+      `INSERT INTO trips (id, user_id, name, description, settings, short_code, is_public, private_locked, external_id, created_by_token_id, created_at, updated_at)
+       VALUES (?, ?, ?, '', '{}', NULL, 0, 1, ?, ?, ?, ?)
+       ON CONFLICT(user_id, external_id) WHERE external_id IS NOT NULL DO NOTHING`
+    ).bind(id, user.id, body.name.trim(), body.external_id, tokenId, now, now).run();
+    const trip = await byExternal();
+    if (!trip) throw new Error('Track trip insert left no row');
+    const created = trip.id === id;
+    return jsonResponse({ trip: serializeTrip(trip, context), created }, created ? 201 : 200);
+  },
+
+  /**
+   * POST /api/trips/:id/unlock: session only. Clears private_locked; the trip
+   * stays private with no short code until the owner shares it.
+   */
+  async unlockTrip(context) {
+    const csrf = sameOriginWrite(context);
+    if (csrf) return csrf;
+    const { env, user, params } = context;
+    const result = await env.RIDE_TRIP_PLANNER_DB.prepare(
+      'UPDATE trips SET private_locked = 0 WHERE id = ? AND user_id = ?'
+    ).bind(params.id, user.id).run();
+    if (!Number(result?.meta?.changes || 0)) return errorResponse('Trip not found', 404);
+    const trip = await env.RIDE_TRIP_PLANNER_DB.prepare('SELECT * FROM trips WHERE id = ? AND user_id = ?').bind(params.id, user.id).first();
+    return jsonResponse({ trip: serializeTrip(trip, context), notice: UNLOCK_NOTICE });
   },
 
   /**
@@ -139,14 +280,14 @@ export const TripsHandler = {
     ).bind(params.id).all();
 
     return jsonResponse({
-      trip: serializeOwnedJourney({
+      trip: serializeTrip(serializeOwnedJourney({
         trip,
         waypoints: orderedWaypoints,
         journal: journal.results,
         attachments: attachments.results,
         routeData,
         alternativeRoutes: altRoutes.results || [],
-      })
+      }), context)
     });
   },
 
@@ -174,6 +315,13 @@ export const TripsHandler = {
     ).bind(params.id, user.id).first();
 
     if (!existing) return errorResponse('Trip not found', 404);
+    if (body.settings !== undefined) {
+      const keysError = checkSettingsKeys(body.settings, { apiToken: context.apiToken, stored: safeJsonParse(existing.settings || '{}', {}) });
+      if (keysError) return codedError(keysError.error, 400, keysError.message, { key: keysError.key });
+    }
+    if (body.is_public !== undefined && body.is_public && Number(existing.private_locked ?? 0) === 1) {
+      return codedError('trip_private_locked', 409, 'This trip is locked private. Unlock it in Ride before sharing it.');
+    }
 
     const projected = { ...existing, ...body, settings: body.settings === undefined ? existing.settings : JSON.stringify({ ...safeJsonParse(existing.settings || '{}', {}), ...body.settings }) };
     try { assertRowSize(['settings', 'name', 'description', 'public_title', 'public_description', 'public_contact', 'cover_image_url'].map(key => projected[key]), 'Trip settings and description'); } catch (error) { return errorResponse(error.message, 413); }
@@ -215,9 +363,15 @@ export const TripsHandler = {
       // change the itinerary between the preflight read and this UPDATE.
       values.push(params.id, user.id);
       if (ifMatch !== null) values.push(ifMatch);
-      const result = await env.RIDE_TRIP_PLANNER_DB.prepare(
-        `UPDATE trips SET ${updates.join(', ')} WHERE id = ? AND user_id = ?${ifMatch !== null ? ' AND version = ?' : ''}`
-      ).bind(...values).run();
+      let result;
+      try {
+        result = await env.RIDE_TRIP_PLANNER_DB.prepare(
+          `UPDATE trips SET ${updates.join(', ')} WHERE id = ? AND user_id = ?${ifMatch !== null ? ' AND version = ?' : ''}`
+        ).bind(...values).run();
+      } catch (error) {
+        if (lockedTripError(error)) return codedError('trip_private_locked', 409, 'This trip is locked private. Unlock it in Ride before sharing it.');
+        throw error;
+      }
       if (ifMatch !== null && result.meta?.changes === 0) {
         const current = await env.RIDE_TRIP_PLANNER_DB.prepare('SELECT id, version, updated_at FROM trips WHERE id = ? AND user_id = ?').bind(params.id, user.id).first();
         return current ? conflictResponse(current) : errorResponse('Trip not found', 404);
@@ -239,7 +393,7 @@ export const TripsHandler = {
     }
 
     const trip = await env.RIDE_TRIP_PLANNER_DB.prepare('SELECT * FROM trips WHERE id = ? AND user_id = ?').bind(params.id, user.id).first();
-    return jsonResponse({ trip });
+    return jsonResponse({ trip: serializeTrip(trip, context) });
   },
 
   /**

@@ -56,15 +56,21 @@ function pointTime(point) {
   return NaN;
 }
 
-/** Newest of the latest check-in, the last fix of the newest ride logs and the newest linked tracker fix. */
+/**
+ * Newest of the latest check-in, the last fix of the newest ride logs and the newest linked tracker fix.
+ * Segments pushed by an access token (track_end_ms set) count only when the owner turned on
+ * settings.track_feeds_live (session only). The filter is in the SQL, before LIMIT (design-v4 1.6).
+ */
 export async function lastKnownLocation(env, userId, tripId) {
   const checkin = await env.RIDE_TRIP_PLANNER_DB.prepare(
     `SELECT ${COLUMNS.join(', ')} FROM checkins WHERE trip_id = ? AND user_id = ? ORDER BY recorded_at DESC LIMIT 1`
   ).bind(tripId, userId).first();
+  const tripRow = await env.RIDE_TRIP_PLANNER_DB.prepare('SELECT settings FROM trips WHERE id = ? AND user_id = ?').bind(tripId, userId).first();
+  const live = safeJsonParse(tripRow?.settings || '{}', {})?.track_feeds_live === true ? 1 : 0;
   const logs = await env.RIDE_TRIP_PLANNER_DB.prepare(
-    `SELECT id, started_at, ended_at, track FROM ride_logs WHERE trip_id = ?
+    `SELECT id, started_at, ended_at, track FROM ride_logs WHERE trip_id = ? AND (track_end_ms IS NULL OR ? = 1)
      ORDER BY COALESCE(ended_at, started_at, created_at) DESC LIMIT 5`
-  ).bind(tripId).all();
+  ).bind(tripId, live).all();
 
   let best = null;
   if (checkin) {

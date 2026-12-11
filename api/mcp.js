@@ -194,9 +194,9 @@ function auditRoute(toolName, args) {
   return `/mcp/tools/call/${toolName}${trip ? `?trip=${trip}` : ''}`;
 }
 
-/** One audit row per tools/call: token, user, tool, target trip and outcome. Never arguments or content. */
-async function recordCall(env, auth, toolName, args, status) {
-  await audit(env, { tokenId: auth.tokenId, userId: auth.userId, method: 'MCP', route: auditRoute(toolName, args), status });
+/** One audit row per tools/call: token, user, tool, target trip, outcome and (on a refusal) its short code. Never arguments or content. */
+async function recordCall(env, auth, toolName, args, status, reason) {
+  await audit(env, { tokenId: auth.tokenId, userId: auth.userId, method: 'MCP', route: auditRoute(toolName, args), status, reason });
 }
 
 /** Body text, or null as soon as it passes `max` bytes (no Content-Length needed). */
@@ -298,7 +298,7 @@ export async function handleMcpRequest(request, env, ctx) {
       return respond({ supportedVersions: SUPPORTED_PROTOCOL_VERSIONS, capabilities, instructions: SERVER_INSTRUCTIONS },
         { ttlMs: DISCOVER_TTL_MS, cacheScope: 'public' });
     case 'tools/list':
-      return respond({ tools: visibleTools(auth.granted).map(describeTool) }, { ttlMs: TOOLS_LIST_TTL_MS, cacheScope: 'private' });
+      return respond({ tools: visibleTools(auth.granted, env).map(describeTool) }, { ttlMs: TOOLS_LIST_TTL_MS, cacheScope: 'private' });
     case 'tools/call':
       return callTool(request, env, ctx, auth, id, message.params || {}, respond);
     default:
@@ -308,14 +308,14 @@ export async function handleMcpRequest(request, env, ctx) {
 }
 
 async function callTool(request, env, ctx, auth, id, params, respond) {
-  const tool = findTool(params.name);
+  const tool = findTool(params.name, env);
   if (!tool) return json(rpcError(id, -32602, `Unknown tool: ${String(params.name).slice(0, 64)}`));
   if (params.arguments !== undefined && !isRecord(params.arguments)) return json(rpcError(id, -32602, 'Invalid params: arguments must be an object'));
   const args = params.arguments || {};
 
   // Live scope check on every call; one challenge naming every scope the call needs.
   if (!toolAllowed(tool, auth.granted)) {
-    await recordCall(env, auth, tool.name, args, 403);
+    await recordCall(env, auth, tool.name, args, 403, 'insufficient_scope');
     const needed = orderedScopes(new Set([...auth.granted, ...tool.scopes[0], MCP_CONNECT_SCOPE]));
     return json(rpcError(id, ERR_FORBIDDEN, `This token does not have the ${tool.scopes[0].join(' + ')} scope needed for ${tool.name}`, { required_scopes: tool.scopes[0] }), 403, {
       'WWW-Authenticate': challenge({ error: 'insufficient_scope', scope: needed.join(' '), error_description: `${tool.name} needs ${tool.scopes[0].join(' ')}` })
@@ -325,7 +325,7 @@ async function callTool(request, env, ctx, auth, id, params, respond) {
   if (!tool.annotations.readOnlyHint) {
     const writes = await countRequest(env, `${auth.tokenId}:write`);
     if (writes > WRITES_PER_MINUTE) {
-      await recordCall(env, auth, tool.name, args, 429);
+      await recordCall(env, auth, tool.name, args, 429, 'rate_limited');
       return json(rpcError(id, ERR_RATE_LIMITED, `At most ${WRITES_PER_MINUTE} changes a minute per token; retry shortly`), 429, { 'Retry-After': retryAfterSeconds() });
     }
   }
@@ -333,7 +333,7 @@ async function callTool(request, env, ctx, auth, id, params, respond) {
   const toolError = (text, meta) => respond({ content: [{ type: 'text', text }], isError: true, ...(meta ? { _meta: meta } : {}) });
   const problems = validateSchema(tool.inputSchema, args);
   if (problems.length) {
-    await recordCall(env, auth, tool.name, args, 400);
+    await recordCall(env, auth, tool.name, args, 400, 'invalid_arguments');
     return toolError(`Invalid arguments for ${tool.name}: ${problems.join('; ')}`);
   }
 
@@ -347,12 +347,12 @@ async function callTool(request, env, ctx, auth, id, params, respond) {
     return respond({ content: [{ type: 'text', text: output.text }], structuredContent: output.structured, isError: false });
   } catch (caught) {
     if (caught instanceof ToolError) {
-      await recordCall(env, auth, tool.name, args, caught.status);
+      await recordCall(env, auth, tool.name, args, caught.status, caught.code);
       return toolError(caught.message, caught.meta);
     }
     const reference = crypto.randomUUID();
     console.error('MCP tool failed', { reference, tool: tool.name, error: caught?.message || String(caught) });
-    await recordCall(env, auth, tool.name, args, 500);
+    await recordCall(env, auth, tool.name, args, 500, 'server_error');
     return toolError(`Ride could not complete ${tool.name} (reference ${reference}). Nothing further was changed by this call; try again or check the trip in Ride.`);
   }
 }
