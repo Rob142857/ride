@@ -41,6 +41,9 @@ ADMIN_EMAILS = "robert.evans@rmesolutions.com.au,admin@incitat.io"
 # MCP server at /mcp (personal access tokens with the mcp.connect scope).
 # "false" keeps /mcp a plain 404. See docs/mcp.md before turning it on.
 MCP_ENABLED = "true"
+# Track import (design-v4 Phase 1): POST /api/track-trips and /api/trips/:id/track.
+# ON 13 Dec 2026 (Rob in Marco's chat: "yes, tracker on pls"). "false" = routes 404.
+API_IMPORT_ENABLED = "true"
 
 # Logging (Vesta 1 Dec): ON, but the automatic invocation logs (which keep visitor IP and location) are OFF; our own code logs one line, no IPs, no bodies.
 [observability]
