@@ -623,18 +623,20 @@ const MapManager = {
    * Each track is a subtle dashed emerald polyline, distinct from the planned route.
    * @param {Array} logs — array of {id, started_at, track: [{lat,lng,t}], distance_meters, duration_seconds}
    */
-  drawRideLogs(logs) {
+  drawRideLogs(logs, opts = {}) {
     this.clearRideLogs();
     if (!Array.isArray(logs) || !logs.length) return;
     logs.forEach(log => {
       const pts = Array.isArray(log.track) ? log.track : [];
       if (pts.length < 2) return;
+      // Pushed tracks are thinned to about one point a minute, so a break needs a longer gap.
+      const gapMs = opts.trackOnly ? 15 * 60000 : 30000;
       const segments = [[]];
       let previousTime = null;
       pts.forEach(p => {
         if (!Number.isFinite(p.lat) || !Number.isFinite(p.lng)) return;
         const time = typeof p.t === 'number' ? p.t : Date.parse(p.t);
-        if (previousTime != null && Number.isFinite(time) && time - previousTime > 30000) segments.push([]);
+        if (previousTime != null && Number.isFinite(time) && time - previousTime > gapMs) segments.push([]);
         segments[segments.length - 1].push([p.lat, p.lng]);
         previousTime = Number.isFinite(time) ? time : null;
       });
@@ -645,15 +647,22 @@ const MapManager = {
         : '';
       const layer = L.polyline(segments, {
         color: '#10b981',
-        weight: 3,
-        opacity: 0.55,
-        dashArray: '6 4',
+        weight: opts.trackOnly ? 5 : 3,
+        opacity: opts.trackOnly ? 0.95 : 0.55,
+        dashArray: opts.trackOnly ? null : '6 4',
         className: 'ride-log-track'
       }).addTo(this.map);
       const label = ['GPS recorded', date, dist, dur].filter(Boolean).join(' · ');
       if (label) layer.bindTooltip(label, { sticky: true, className: 'ride-log-tooltip' });
       (this._rideLogLayers = this._rideLogLayers || []).push(layer);
     });
+    // A track trip has no waypoints to zoom to, so zoom to the line itself.
+    if (opts.trackOnly && this._rideLogLayers && this._rideLogLayers.length) {
+      try {
+        const bounds = L.featureGroup(this._rideLogLayers).getBounds();
+        if (bounds.isValid()) this.map.fitBounds(bounds, { padding: [30, 30] });
+      } catch (_) { /* the line stays drawn even if the zoom fails */ }
+    }
   },
 
   /**
