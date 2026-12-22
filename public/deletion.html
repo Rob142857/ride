@@ -15,7 +15,7 @@
   <div class="doc-shell">
     <div class="doc-card">
       <h1>Data Deletion Instructions</h1>
-      <p class="doc-meta">Last updated: March 9, 2026</p>
+      <p class="doc-meta">Last updated: December 22, 2026</p>
       <p>You can delete your Ride account and all associated data (trips, notes, attachments, sessions) at any time.</p>
 
       <h2>Request Deletion</h2>
@@ -25,7 +25,7 @@
       <div class="danger-box">
         <p>You can also delete everything yourself right now, including your Ride account. For your safety you sign in again first, then type <strong>DELETE</strong> and press the button. This cannot be undone.</p>
         <input id="deleteConfirm" class="confirm-input" type="text" placeholder="Type DELETE to confirm" autocomplete="off" aria-label="Type DELETE to confirm" />
-        <button id="deleteDataBtn" class="danger-btn" type="button">Delete my Ride data</button>
+        <button id="deleteDataBtn" class="danger-btn" type="button">Delete my Ride account</button>
         <p id="deleteStatus" class="status" aria-live="polite"></p>
       </div>
 
@@ -41,7 +41,10 @@
 
       <h2>What Stays</h2>
       <ul>
-        <li>Minimal operational logs retained briefly for security and abuse prevention.</li>
+        <li>Minimal operational logs retained briefly for security and abuse prevention (they can include file names, but not your trips).</li>
+        <li>Database recovery copies kept by our hosting provider for a limited time, which expire on their own.</li>
+        <li>Short-lived technical counters and previews that expire within days and do not name you.</li>
+        <li>Anonymous usage statistics (kept up to 30 days, see the Privacy page).</li>
         <li>If you shared a trip publicly and others cached the link/data, we cannot control third-party caches.</li>
       </ul>
 

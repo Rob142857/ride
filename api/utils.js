@@ -185,6 +185,8 @@ export async function requireAuth(context) {
     
     // Attach user to context
     context.user = sessionData.user;
+    // When this sign-in happened (sessions have a fixed life that never slides), for routes that need a recent one.
+    context.sessionCreatedAt = sessionData.expiresAt ? sessionData.expiresAt - SESSION_TTL_SECONDS * 1000 : null;
 
     // Check if user is banned or suspended
     try {

@@ -419,12 +419,25 @@ export const TripsHandler = {
   async deleteTrip(context) {
     const { env, user, params } = context;
 
+    // Collect the trip's file keys first: the rows that name them go with the trip. Best effort, like the account purge.
+    let fileKeys = [];
+    try {
+      const files = await env.RIDE_TRIP_PLANNER_DB.prepare(
+        'SELECT a.storage_key FROM attachments a JOIN trips t ON a.trip_id = t.id WHERE t.id = ? AND t.user_id = ?'
+      ).bind(params.id, user.id).all();
+      fileKeys = (files.results || []).map(row => row.storage_key).filter(Boolean);
+    } catch (error) { console.error('Trip file list failed', error?.name || typeof error); }
+
     const result = await env.RIDE_TRIP_PLANNER_DB.prepare(
       'DELETE FROM trips WHERE id = ? AND user_id = ?'
     ).bind(params.id, user.id).run();
 
     if (result.meta.changes === 0) {
       return errorResponse('Trip not found', 404);
+    }
+
+    for (const key of fileKeys) {
+      try { await env.RIDE_TRIP_PLANNER_ATTACHMENTS.delete(key); } catch (error) { console.error('Trip file delete failed', error?.name || typeof error); }
     }
 
     return jsonResponse({ success: true });
