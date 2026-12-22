@@ -10,7 +10,7 @@ const TRACK = [
 
 test.beforeEach(({ apiState }) => {
   Object.assign(apiState.trip, { waypoints: [], journal: [] });
-  apiState.rideLogs = [{ id: 'log-1', started_at: TRACK[0].t, ended_at: TRACK.at(-1).t, distance_meters: 98000, duration_seconds: 4920, track: TRACK }];
+  apiState.rideLogs = [{ id: 'log-1', started_at: TRACK[0].t, ended_at: TRACK.at(-1).t, distance_meters: 97400, duration_seconds: 4920, track: TRACK }];
 });
 
 /** Taps the drawn line part way along the first drive. */
@@ -27,7 +27,7 @@ async function tapLine(page, index = 20) {
 test('the day shows a summary, and a tap on the line shows time and speed', async ({ page, consoleErrors }, info) => {
   await openTrip(page);
   const card = page.locator('.track-card');
-  await expect(card).toContainText('98 km');
+  await expect(card).toContainText('97 km');
   await expect(card).toContainText('1 stop');
   await expect(card).toContainText('Top 104 km/h');
   await tapLine(page);
