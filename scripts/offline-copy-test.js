@@ -74,5 +74,9 @@ vm.runInNewContext(fs.readFileSync(require('path').join(D,'..','sw.js'),'utf8'),
 const ask=async url=>{let out;const waits=[];onfetch({request:{method:'GET',mode:'no-cors',url},respondWith:p=>{out=p},waitUntil:p=>waits.push(p)});const r=await out;await Promise.all(waits);return r&&r.body};
 store.set('https://x.test/js/app-core.js',{body:'old'});await ask('https://x.test/js/app-core.js?v=2');net=false;
 assert.equal(await ask('https://x.test/js/app-core.js?v=2'),'new https://x.test/js/app-core.js?v=2');assert.equal(await ask('https://x.test/js/app-core.js?v=3'),'old');}
-console.log('Offline copy checks passed (14 cases).');
+// 15 a live update keeps the map library for offline, and still finishes when the library's host is down
+for(const down of [false,true]){let poll;const held=[],told=[];let build='1';const W={self:{location:{origin:'https://x.test'},addEventListener(){},clients:{matchAll:async()=>[{postMessage:m=>told.push(m.type)}]}},caches:{keys:async()=>['ride-old'],delete:async()=>true,open:async()=>({addAll:async list=>{const urls=list.map(r=>r.url||r);if(down&&urls.some(u=>u.includes('unpkg')))throw new TypeError('down');held.push(...urls)}})},setInterval:f=>{poll=f},URL,Map,Promise,Request:function(u){this.url=u},fetch:async()=>({ok:true,json:async()=>({build})})};
+vm.runInNewContext(fs.readFileSync(require('path').join(D,'..','sw.js'),'utf8'),W);await poll();build='2';await poll();
+assert.equal(held.some(u=>u.includes('leaflet@1.9.4/dist/leaflet.js')),!down);assert.ok(held.includes('/js/app-core.js'));assert.deepEqual(told,['ride:update']);}
+console.log('Offline copy checks passed (15 cases).');
 })().catch(e=>{console.error(e);process.exitCode=1;});

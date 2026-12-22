@@ -105,6 +105,8 @@ async function checkForUpdate() {
     // Re-populate with fresh assets
     const cache = await caches.open(CACHE_NAME);
     await cache.addAll(STATIC_ASSETS.map(u => new Request(u, { cache: 'reload' })));
+    // The purge took the map library too; without it nothing opens offline. Its host being down must not stop the update.
+    await cache.addAll(EXTERNAL_ASSETS).catch(() => undefined);
 
     // Tell every open tab to reload
     const clients = await self.clients.matchAll({ type: 'window' });
