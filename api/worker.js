@@ -31,7 +31,7 @@ import { buildCsp, makeNonce } from './csp.js';
 // Build fingerprint — changes on every deploy. Used by service worker and client
 // to detect code updates and trigger cache invalidation + seamless reload.
 // Updated automatically by deploy script, or manually before shipping.
-const BUILD_ID = '2026-12-22T03';
+const BUILD_ID = '2026-12-22T04';
 
 const router = new Router();
 
