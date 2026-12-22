@@ -2,6 +2,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
+const bar = { el: null, shown: false };
 function accountSession() {
   const data = new Map([['ride_last_user_id', 'owner-a']]);
   const state = { clears: 0, ended: 0, nextUser: { id: 'owner-a' }, failure: null };
@@ -11,7 +12,8 @@ function accountSession() {
     endRideForTripSwitch() { state.ended++; }
   };
   const context = {
-    App: app, window: {},
+    App: app, window: { addEventListener() {}, removeEventListener() {} }, setInterval: () => 1, clearInterval() {},
+    document: { getElementById: () => bar.el, createElement: () => (bar.el = { classList: { add() { bar.shown = true; }, remove() { bar.shown = false; } }, setAttribute() {} }), body: { appendChild() {} } },
     localStorage: { getItem: key => data.get(key), setItem: (key, value) => data.set(key, value), removeItem: key => data.delete(key) },
     Storage: { clearTrips() {}, setTripOrder() {} },
     UI: { hideAuthGate() {}, closeModal() {}, showToast() {}, isLandingGateVisible: () => false, showAuthGate() {} },
@@ -47,5 +49,12 @@ function accountSession() {
   assert.equal(offline.state.clears, 0);
   offline.app.handleConnectionLost({ kind: 'network' });
   assert.equal(offline.app.currentTrip.id, 'private-a', 'offline recording keeps its captured owner');
+  // A dropped connection when not riding keeps the user, the trip and the screen, and shows the offline bar.
+  const dropped = accountSession();
+  dropped.app.handleConnectionLost({ kind: 'network' });
+  assert.equal(dropped.app.currentUser.id, 'owner-a');
+  assert.equal(dropped.app.currentTrip.id, 'private-a', 'a dropped connection must not clear the trip');
+  assert.equal(dropped.state.clears, 0);
+  assert.equal(bar.shown, true);
   console.log('Ride account checks passed: expired sessions, account switches, and offline rides.');
 })().catch(error => { console.error(error); process.exitCode = 1; });
