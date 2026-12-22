@@ -155,7 +155,7 @@ async function run() {
     jsonResponse: data => ({ status: 200, data }),
   });
   for (const path of ['api/route-codec.js', 'api/itinerary-validation.js']) vm.runInContext(fs.readFileSync(path, 'utf8').replace(/^export /gm, ''), workerContext, { filename: path });
-  vm.runInContext(fs.readFileSync('api/trips.js', 'utf8').replace(/^import .*;\r?$/gm, '').replace('export const TripsHandler', 'const TripsHandler') + '\nglobalThis.handler = TripsHandler;', workerContext);
+  vm.runInContext(fs.readFileSync('api/trips.js', 'utf8').replace(/^import .*;\r?$/gm, '').replace(/^export /gm, '') + '\nglobalThis.handler = TripsHandler;', workerContext);
   let reads = 0;
   const db = { prepare(sql) { return { bind() { return {
     async first() { return { id: 'trip', version: ++reads === 1 ? 4 : 5, settings: '{}' }; },

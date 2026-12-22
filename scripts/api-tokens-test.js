@@ -53,6 +53,7 @@ function buildDatabase() {
   for (const file of ['2026-06-18_ride_logs.sql', '2026-10-17_saved_places.sql', '2026-10-17_tokens_fuel_checkins.sql', '2026-11-08_devices.sql']) {
     db.exec(fs.readFileSync(path.join(repo, 'api/migrations', file), 'utf8'));
   }
+  require('./test-import-migrations')(db);
   const plan = {
     version: 1, startDate: '2026-01-01', fuel: { litresPer100Km: 10, pricePerLitre: 2.5 },
     fuelPlan: { tankLitres: 80, jerryLitres: 20 },
@@ -109,7 +110,7 @@ const sessions = {
     return res.json;
   };
   // Waypoint routes (waypoints:rw) are covered in scripts/token-waypoints-test.js.
-  const ALL = ['trips:read', 'itinerary:write', 'waypoints:rw', 'places:rw', 'fuel:rw', 'checkins:rw', 'ridelogs:read', 'journal:write', 'account.read', 'mcp.connect'];
+  const ALL = ['trips:read', 'itinerary:write', 'waypoints:rw', 'places:rw', 'fuel:rw', 'checkins:rw', 'ridelogs:read', 'journal:write', 'trips:write', 'track:write', 'account.read', 'mcp.connect'];
   const fillPath = '/api/trips/owner-trip/fuel-fills';
 
   // --- Anonymous: 401 on every new or newly scoped route; nothing written ---

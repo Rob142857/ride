@@ -146,7 +146,7 @@ async function run() {
     safeJsonParse: value => JSON.parse(value || '{}'), errorResponse: (message, status) => ({ message, status }),
   });
   for (const path of ['api/route-codec.js', 'api/itinerary-validation.js']) vm.runInContext(fs.readFileSync(path, 'utf8').replace(/^export /gm, ''), worker);
-  vm.runInContext(fs.readFileSync('api/trips.js', 'utf8').replace(/^import .*;\r?$/gm, '').replace('export const TripsHandler', 'const TripsHandler') + '\nglobalThis.handler = TripsHandler;', worker);
+  vm.runInContext(fs.readFileSync('api/trips.js', 'utf8').replace(/^import .*;\r?$/gm, '').replace(/^export /gm, '') + '\nglobalThis.handler = TripsHandler;', worker);
   const db = { prepare(sql) { assert.match(sql, /user_id = \?/); return { bind() { return { async first() { return { ...original, settings: JSON.stringify(original.settings) }; }, async run() { writes++; throw new Error('Oversized settings must not be written'); } }; } }; } };
   const response = await worker.handler.updateTrip({ env: { RIDE_TRIP_PLANNER_DB: db }, user: { id: 'owner' }, params: { id: 'owned-trip' }, request: {} });
   assert.equal(response.status, 413);

@@ -52,6 +52,7 @@ function buildDatabase({ withDevices = true } = {}) {
   for (const file of ['2026-06-18_ride_logs.sql', '2026-10-17_saved_places.sql', '2026-10-17_tokens_fuel_checkins.sql']) {
     db.exec(fs.readFileSync(path.join(repo, 'api/migrations', file), 'utf8'));
   }
+  require('./test-import-migrations')(db);
   if (withDevices) {
     // Idempotent: running the new migration twice is harmless.
     db.exec(fs.readFileSync(path.join(repo, 'api/migrations/2026-11-08_devices.sql'), 'utf8'));
@@ -261,9 +262,10 @@ const sessions = {
   assert.equal(loc.last_location, null);
   // A database without the device tables still answers (check-in only).
   const bare = new DatabaseSync(':memory:');
-  bare.exec('CREATE TABLE users (id TEXT PRIMARY KEY); CREATE TABLE trips (id TEXT PRIMARY KEY, user_id TEXT);');
+  bare.exec('CREATE TABLE users (id TEXT PRIMARY KEY); CREATE TABLE trips (id TEXT PRIMARY KEY, user_id TEXT, settings TEXT);');
   bare.exec(fs.readFileSync(path.join(repo, 'api/migrations/2026-06-18_ride_logs.sql'), 'utf8'));
   bare.exec(fs.readFileSync(path.join(repo, 'api/migrations/2026-10-17_tokens_fuel_checkins.sql'), 'utf8'));
+  require('./test-import-migrations')(bare);
   const quiet = console.error;
   console.error = () => {};
   try {

@@ -62,6 +62,7 @@ function buildDatabase() {
     '2026-10-17_saved_places.sql', '2026-10-17_tokens_fuel_checkins.sql']) {
     db.exec(fs.readFileSync(path.join(repo, 'api/migrations', file), 'utf8'));
   }
+  require('./test-import-migrations')(db);
   // 2026-06-18_route_steps.sql adds steps to route_data (already in schema_v2) and alternative_routes.
   db.exec("ALTER TABLE alternative_routes ADD COLUMN steps TEXT DEFAULT '[]'");
   db.exec(`
@@ -107,7 +108,7 @@ const sessions = {
   'd4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4': { user: { id: 'paused' }, expiresAt: Date.now() + 600000 }
 };
 
-const ALL_SCOPES = ['trips:read', 'itinerary:write', 'waypoints:rw', 'places:rw', 'fuel:rw', 'checkins:rw', 'ridelogs:read', 'journal:write', 'account.read', 'mcp.connect'];
+const ALL_SCOPES = ['trips:read', 'itinerary:write', 'waypoints:rw', 'places:rw', 'fuel:rw', 'checkins:rw', 'ridelogs:read', 'journal:write', 'trips:write', 'track:write', 'account.read', 'mcp.connect'];
 
 let worker, mcpTools, schema, db, env, plan, sessionsKv;
 const responses = []; // every JSON-RPC body seen, for the error-code policy check
@@ -388,7 +389,8 @@ test('legacy initialize lifecycle (2025-11-25 and 2025-06-18), no session id', a
     const legacyHeaders = { 'Content-Type': 'application/json', 'MCP-Protocol-Version': legacy, Authorization: `Bearer ${tokens.all}` };
     assert.equal((await http('POST', '/mcp', { headers: legacyHeaders, body: { jsonrpc: '2.0', method: 'notifications/initialized' } })).status, 202);
     const listed = await http('POST', '/mcp', { headers: legacyHeaders, body: { jsonrpc: '2.0', id: 2, method: 'tools/list' } });
-    assert.equal(listed.json.result.tools.length, mcpTools.TOOLS.length);
+    // Track import tools exist only while API_IMPORT_ENABLED is true (off in this test env).
+    assert.equal(listed.json.result.tools.length, mcpTools.TOOLS.filter(tool => typeof tool.enabled !== 'function' || tool.enabled({})).length);
     const called = await http('POST', '/mcp', { headers: legacyHeaders, body: { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'list_trips', arguments: {} } } });
     assert.equal(called.json.result.isError, false);
     assert.equal(called.json.result.structuredContent.trips[0].id, 'trip-1');
