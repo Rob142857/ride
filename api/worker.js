@@ -413,7 +413,7 @@ export default {
           const probe = await env.ASSETS.fetch(request.clone());
           if (probe.status === 404) {
             const page = await env.ASSETS.fetch(new Request(new URL('/trip', url.origin), { method: 'GET' }));
-            return addSecurityHeaders(new Response(await page.text(), { status: 404, headers: { 'Content-Type': 'text/html; charset=utf-8' } }));
+            if (page.ok) return addSecurityHeaders(new Response(await page.text(), { status: 404, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } }));
           }
         } catch (error) {
           console.error('Not-found page error:', error);

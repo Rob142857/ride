@@ -20,7 +20,8 @@ body.ride-mode .panel-title {
   display: none !important;
 }
 
-body.ride-mode .locate-btn {
+body.ride-mode .locate-btn,
+body.ride-mode #fullscreenBtn {
   display: none;
 }
 

@@ -637,6 +637,7 @@ const UI = {
    */
   bindFullscreen() {
     const btn = document.getElementById('fullscreenBtn');
+    if (!document.documentElement.requestFullscreen) { btn.style.display = 'none'; return; }
     btn.addEventListener('click', () => {
       this.toggleFullscreen();
     });
@@ -651,6 +652,7 @@ const UI = {
    * Toggle fullscreen mode
    */
   toggleFullscreen() {
+    if (!document.documentElement.requestFullscreen) return;
     if (!document.fullscreenElement) {
       document.documentElement.requestFullscreen().catch(err => {
         console.log('Fullscreen error:', err);
@@ -811,9 +813,10 @@ const UI = {
    */
   showToast(message, type = 'info') {
     const toast = document.getElementById('toast');
+    toast.setAttribute('role', type === 'error' ? 'alert' : 'status');
+    toast.setAttribute('aria-live', type === 'error' ? 'assertive' : 'polite');
     toast.textContent = message;
     toast.className = type;
-    toast.setAttribute('role', type === 'error' ? 'alert' : 'status');
 
     // Clear any existing timeout
     if (this.toastTimeout) {
