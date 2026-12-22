@@ -142,20 +142,31 @@ Object.assign(App, {
     this._setAuthState('ERROR', reason);
   },
 
+  /** The connection bar and the not-saved note share one stack, so neither covers the other. */
+  _offlineBox(id) {
+    let box = document.getElementById(id);
+    if (box) return box;
+    let stack = document.getElementById('offlineStack');
+    if (!stack) {
+      stack = document.createElement('div');
+      stack.id = 'offlineStack';
+      document.body.appendChild(stack);
+    }
+    box = document.createElement('div');
+    box.id = id;
+    box.setAttribute('role', 'status');
+    box.setAttribute('aria-live', 'polite');
+    stack.appendChild(box);
+    return box;
+  },
+
   /** Small bar while the connection is down; checks again when the phone says it is online and every 20 s. */
   _showOfflineNotice(kind) {
-    let bar = document.getElementById('offlineBar');
-    if (!bar) {
-      bar = document.createElement('div');
-      bar.id = 'offlineBar';
-      bar.setAttribute('role', 'status');
-      bar.setAttribute('aria-live', 'polite');
-      document.body.appendChild(bar);
-    }
+    const bar = this._offlineBox('offlineBar');
     bar.textContent = kind === 'copy'
-      ? 'Offline: showing your last opened trip, read-only. It opens fully when you are back online.'
+      ? 'Offline: your last opened trip, read-only until you are back online. The map picture may be missing away from places you have already viewed.'
       : kind === 'network'
-        ? 'No connection. Your trip stays open; changes may not save until you are back online.'
+        ? 'No connection. Your trip stays open; changes may not save until you are back online. The map picture may be missing away from places you have already viewed.'
         : 'Ride is not answering right now. Your trip stays open; trying again soon.';
     bar.classList.add('show');
     if (this._offlineTimer) return;

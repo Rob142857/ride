@@ -13,7 +13,7 @@ function accountSession() {
   };
   const context = {
     App: app, window: { addEventListener() {}, removeEventListener() {} }, setInterval: () => 1, clearInterval() {},
-    document: { getElementById: () => bar.el, createElement: () => (bar.el = { classList: { add() { bar.shown = true; }, remove() { bar.shown = false; } }, setAttribute() {} }), body: { appendChild() {} } },
+    document: { getElementById: () => bar.el, createElement: () => (bar.el = { classList: { add() { bar.shown = true; }, remove() { bar.shown = false; } }, setAttribute() {}, appendChild() {} }), body: { appendChild() {} } },
     localStorage: { getItem: key => data.get(key), setItem: (key, value) => data.set(key, value), removeItem: key => data.delete(key) },
     Storage: { clearTrips() {}, setTripOrder() {} },
     UI: { hideAuthGate() {}, closeModal() {}, showToast() {}, isLandingGateVisible: () => false, showAuthGate() {} },

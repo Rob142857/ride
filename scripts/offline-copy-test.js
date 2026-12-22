@@ -2,18 +2,18 @@
 /* Offline copy and dropped-connection checks (Ride UI batch 2, 22 Dec 2026). Runs the real app-core.js and auth-controller.js with stubs; invented ids only. */
 const assert = require('node:assert/strict');
 const fs=require('fs'),vm=require('vm'),D=require('path').join(__dirname,'..','public','js')+require('path').sep;
-function mk(getUser,seed={}){const data=new Map(Object.entries(seed));const L={};const log=[],toasts=[];let tick=null;
+function mk(getUser,seed={}){const data=new Map(Object.entries(seed));const L={};const log=[],toasts=[];let tick=null,noteTick=null;
 const win={addEventListener(t,f){(L[t]??=[]).push(f)},removeEventListener(t,f){L[t]=(L[t]||[]).filter(x=>x!==f)},location:{reload(){log.push('RELOAD')}}};
-const els={};const ctx={window:win,console,Date,JSON,setInterval:f=>{tick=f;return 1},clearInterval(){tick=null},setTimeout(){},clearTimeout(){},
-document:{addEventListener(){},getElementById:i=>els[i]||null,createElement:()=>{const s=new Set();return{classList:{add:x=>s.add(x),remove:x=>s.delete(x),has:x=>s.has(x)},setAttribute(){}}},body:{appendChild(e){els[e.id]=e}},querySelector:()=>null},
+const els={};const ctx={window:win,console,Date,JSON,setInterval:(f,ms)=>{if(ms===1000){noteTick=f;return 2}tick=f;return 1},clearInterval(id){if(id===2)noteTick=null;else if(id===1)tick=null},setTimeout(){},clearTimeout(){},
+document:{addEventListener(){},getElementById:i=>els[i]||null,createElement:()=>{const s=new Set();return{classList:{add:x=>s.add(x),remove:x=>s.delete(x),has:x=>s.has(x)},setAttribute(){},appendChild(e){els[e.id]=e}}},body:{appendChild(e){els[e.id]=e}},querySelector:()=>null},
 localStorage:{getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v),removeItem:k=>data.delete(k)},Storage:{clearTrips(){},setTripOrder(){}},
-UI:{gate:false,hideAuthGate(){this.gate=false},closeModal(){},showToast(m){toasts.push(m)},isLandingGateVisible:()=>false,showAuthGate(){this.gate=true},switchView(){}},API:{auth:{}}};
+UI:{gate:false,clearToast(){log.push('CLEAR')},hideAuthGate(){this.gate=false},closeModal(){},showToast(m){toasts.push(m)},isLandingGateVisible:()=>false,showAuthGate(){this.gate=true},switchView(){}},API:{auth:{}}};
 vm.createContext(ctx);vm.runInContext(fs.readFileSync(D+'app-core.js','utf8')+';globalThis.App=App;',ctx);vm.runInContext(fs.readFileSync(D+'auth-controller.js','utf8'),ctx);
 const A=ctx.App;A.updateUserUI=()=>{};A._clearTripUI=function(){this.currentTrip=null};A.loadTripData=function(t){this.currentTrip=t;this._saveOfflineCopy(t)};
 const st={mode:getUser};ctx.API.auth.getUser=async()=>{ // mirrors api.js: dispatches the event before rejecting
  if(st.mode==='net'){A.handleConnectionLost({kind:'network'});throw Object.assign(new Error('x'),{status:0})}
  if(st.mode===null){A.handleAuthExpired();return null} return {id:st.mode}};
-return{A,ctx,data,st,els,log,toasts,tick:async()=>tick&&tick(),hasTick:()=>!!tick}}
+return{A,ctx,data,st,els,log,toasts,tick:async()=>tick&&tick(),hasTick:()=>!!tick,note:n=>{for(let i=0;i<n;i++)noteTick&&noteTick()},hasNoteTick:()=>!!noteTick}}
 
 const copy=(u,t)=>JSON.stringify({userId:u,trip:{id:t}});const K='ride_offline_copy_v1';
 (async()=>{let s;
@@ -24,7 +24,7 @@ assert.equal(s.ctx.UI.gate,false);assert.equal(s.A._authState,'AUTHENTICATED');a
 s=mk('net',{[K]:copy('a','t')});await s.A.checkAuth();assert.equal(await s.A._openOfflineCopy(),true);assert.equal(s.ctx.UI.gate,false);
 await s.tick();assert.equal(s.ctx.UI.gate,false);assert.equal(s.A.ensureEditable(),false);
 // 3 server back: the page reloads, it does not stay read-only
-s.st.mode='a';await s.tick();assert.deepEqual(s.log,['RELOAD']);
+s.st.mode='a';await s.tick();assert.deepEqual(s.log.filter(x=>x!=='CLEAR'),['RELOAD']);
 // 4 a real expired session while the copy shows: copy removed, trip cleared, gate up
 s=mk('net',{[K]:copy('a','t'),ride_last_user_id:'a'});await s.A.checkAuth();await s.A._openOfflineCopy();s.st.mode=null;await s.tick();
 assert.equal(s.data.has(K),false);assert.equal(s.A.currentTrip,null);assert.equal(s.ctx.UI.gate,true);assert.equal(s.A._offlineReadOnly,false);
@@ -43,6 +43,16 @@ s.els.offlineNote.classList.remove('show');s.A.loadTripData(big);assert.equal(sa
 //   the same when the phone refuses to store it; and no word when it is saved
 s=mk('a');await s.A.checkAuth();s.ctx.localStorage.setItem=()=>{throw new Error('QuotaExceededError')};s.A.loadTripData({id:'t'});assert.equal(said(),1);assert.equal(s.data.has(K),false);
 s=mk('a');await s.A.checkAuth();s.A.loadTripData({id:'t'});assert.equal(said(),0);
+// 13 the note's ten seconds count only while it can be seen, and it always ends
+s=mk('a');await s.A.checkAuth();s.A.loadTripData(big);s.note(10);assert.equal(said(),1,'still up after ten ticks');s.ctx.document.visibilityState='hidden';s.note(60);assert.equal(said(),1,'phone in a pocket: not used up');
+s.ctx.document.visibilityState='visible';s.A.isRiding=true;s.note(60);assert.equal(said(),1,'ride screen: not used up');s.A.isRiding=false;s.note(1);assert.equal(said(),0,'goes away');assert.equal(s.hasNoteTick(),false,'timer stopped');
+s.A.loadTripData({...big,id:'big3'});s.note(5);s.A.loadTripData({id:'small'});assert.equal(s.hasNoteTick(),false,'a saved trip stops the timer');s.A.loadTripData({...big,id:'big4'});s.note(10);assert.equal(said(),1,'a new note gets its own full time');
+s.A._hideOfflineNote();assert.match(fs.readFileSync(D+'app-core.js','utf8'),/_clearTripUI\(\) \{[\s\S]{0,200}_hideOfflineNote\(\);[^\n]*\n\s*this\._noOfflineCopyTold = null;/);
+// 14 losing signal: the top bar speaks, not the bottom message; signed out or riding, the bottom message still does; the start-up message gives way to the bar
+s=mk('a');await s.A.checkAuth();s.A.loadTripData({id:'t'});s.A.handleOnlineChange(false);assert.deepEqual(s.toasts,[]);assert.match(s.els.offlineBar.textContent,/^No connection.*map picture may be missing/);
+s=mk('a');await s.A.checkAuth();s.A.isRiding=true;s.A.handleOnlineChange(false);assert.deepEqual(s.toasts,['You are offline']);
+s=mk(null);await s.A.checkAuth();s.toasts.length=0;s.A.handleOnlineChange(false);assert.deepEqual(s.toasts,['You are offline']);assert.equal(s.els.offlineBar,undefined);
+s=mk('net',{[K]:copy('a','t')});await s.A.checkAuth();await s.A._openOfflineCopy();assert.deepEqual(s.log,['CLEAR']);assert.match(s.els.offlineBar.textContent,/read-only.*map picture may be missing/);
 // 10 a very long trip (63,000 points, route held three times) is saved, and comes back with every point and turn
 const line=[];let la=-34.53859,ln=146.59335;for(let i=0;i<63000;i++){la=+(la+Math.sin(i/50)*0.0007).toFixed(5);ln=+(ln+Math.cos(i/70)*0.0009).toFixed(5);line.push({lng:ln,lat:la})}
 const steps=[{index:0,text:'Go'},{index:62999,text:'Arrive'}],alt={coordinates:line,steps,distance:4741000,duration:223200},long={id:'long',name:'Long',waypoints:[{lat:1,lng:2}],route:alt,alternativeRoutes:[alt],alternative_routes:[alt],activeRouteIndex:0};
@@ -64,5 +74,5 @@ vm.runInNewContext(fs.readFileSync(require('path').join(D,'..','sw.js'),'utf8'),
 const ask=async url=>{let out;const waits=[];onfetch({request:{method:'GET',mode:'no-cors',url},respondWith:p=>{out=p},waitUntil:p=>waits.push(p)});const r=await out;await Promise.all(waits);return r&&r.body};
 store.set('https://x.test/js/app-core.js',{body:'old'});await ask('https://x.test/js/app-core.js?v=2');net=false;
 assert.equal(await ask('https://x.test/js/app-core.js?v=2'),'new https://x.test/js/app-core.js?v=2');assert.equal(await ask('https://x.test/js/app-core.js?v=3'),'old');}
-console.log('Offline copy checks passed (12 cases).');
+console.log('Offline copy checks passed (14 cases).');
 })().catch(e=>{console.error(e);process.exitCode=1;});

@@ -226,8 +226,14 @@ const App = {
 
   handleOnlineChange(online) {
     this.isOnline = online;
-    UI.showToast(online ? 'Back online' : 'You are offline', online ? 'success' : 'info');
-    if (online) this.flushPendingRides?.();
+    if (online) {
+      UI.showToast('Back online', 'success');
+      this.flushPendingRides?.();
+    } else if (!this.isRiding && (this.currentUser || this._offlineReadOnly)) {
+      this._showOfflineNotice(this._offlineReadOnly ? 'copy' : 'network'); // the top bar says it; no second message below
+    } else {
+      UI.showToast('You are offline', 'info'); // signed out, or riding (the bar is hidden then)
+    }
   },
 
   /* --- Offline copy of the last opened trip (Rob 22 Dec: "Yes, keep last trip") ---
@@ -276,7 +282,7 @@ const App = {
       if (text.length > 1500000) return this._tellNoOfflineCopy(trip.id); // too big for phone storage: keep nothing rather than half
       localStorage.setItem(this._offlineKey, text);
       this._noOfflineCopyTold = null;
-      document.getElementById('offlineNote')?.classList.remove('show');
+      this._hideOfflineNote();
     } catch (_) { this._tellNoOfflineCopy(trip?.id); } // storage full or blocked: no offline copy, nothing else changes
   },
 
@@ -284,20 +290,23 @@ const App = {
   _tellNoOfflineCopy(tripId) {
     if (this._noOfflineCopyTold === tripId) return;
     this._noOfflineCopyTold = tripId;
-    let note = document.getElementById('offlineNote');
-    if (!note) {
-      note = document.createElement('div');
-      note.id = 'offlineNote';
-      note.setAttribute('role', 'status');
-      document.body.appendChild(note);
-    }
+    const note = this._offlineBox('offlineNote');
     note.textContent = "This trip isn't saved for offline. You will need a connection to open it.";
     note.classList.add('show');
-    clearTimeout(this._offlineNoteTimer);
-    // A huge trip keeps the page busy while it is drawn. The 10 seconds start when the page is free again, so the note is seen.
-    this._offlineNoteTimer = setTimeout(() => {
-      this._offlineNoteTimer = setTimeout(() => note.classList.remove('show'), 10000);
+    clearInterval(this._offlineNoteTimer);
+    // Ten seconds that can be seen: a page busy drawing a huge trip gives one tick for the whole stall,
+    // and a phone in a pocket or the ride screen (which hides the note) gives none.
+    let seen = 0;
+    this._offlineNoteTimer = setInterval(() => {
+      if (document.visibilityState === 'hidden' || this.isRiding) return;
+      if (++seen > 10) this._hideOfflineNote();
     }, 1000);
+  },
+
+  _hideOfflineNote() {
+    clearInterval(this._offlineNoteTimer);
+    this._offlineNoteTimer = null;
+    document.getElementById('offlineNote')?.classList.remove('show');
   },
 
   _clearOfflineCopy() {
@@ -321,6 +330,7 @@ const App = {
       this._offlineReadOnly = true;
       this.loadTripData(this._unpackOfflineTrip(saved.trip));
       UI.hideAuthGate();
+      UI.clearToast(); // the failed sign-in check spoke at the bottom; the top bar replaces it
       UI.switchView('map');
       this._showOfflineNotice('copy');
       return true;
@@ -391,6 +401,8 @@ const App = {
   _clearTripUI() {
     this.endRideForTripSwitch?.();
     this.currentTrip = null;
+    this._hideOfflineNote(); // no trip open, so nothing to warn about; the next open may warn again
+    this._noOfflineCopyTold = null;
     this.tripListCache = [];
     MapManager.clear();
     UI.renderTrips([], null);

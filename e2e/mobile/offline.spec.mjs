@@ -1,5 +1,5 @@
 import process from 'node:process';
-import { test, expect, openTrip, TRIP } from './fixtures.mjs';
+import { test, expect, openTrip, showView, TRIP } from './fixtures.mjs';
 
 // No signal: the open trip stays on screen, and a restart shows the last opened trip read-only.
 // The long route is as big as a real 4,700 km trip, held three times by the page. Invented data only.
@@ -15,6 +15,10 @@ function longRoute(points = 63_000, zigzag = 0) {
   });
   return { coordinates, distance: 4_741_000, duration: 223_200, steps: [{ index: 0, text: 'Go' }] };
 }
+
+// Too big even when packed. The wobble stays under a screen pixel: a big one at every point overflows Leaflet's
+// line simplifier, and then the trip does not open at all.
+const TOO_BIG = [220_000, 0.0004];
 
 test.beforeEach(({ apiState }) => {
   const route = longRoute();
@@ -32,10 +36,12 @@ test('a dropped connection keeps the open trip on screen', async ({ page }) => {
 });
 
 test('a trip too big for the phone says so and still opens normally', async ({ page, apiState }) => {
-  const route = longRoute(160_000, 0.2); // big jumps, so it stays too big even when packed
+  const route = longRoute(...TOO_BIG);
   Object.assign(apiState.trip, { route, alternative_routes: [] });
   await openTrip(page);
   await expect(page.getByText("This trip isn't saved for offline")).toBeVisible();
+  await expect(page.locator('#map path.leaflet-interactive').first()).toBeAttached();
+  await expect(page.locator('#tripTitle')).toHaveText(TRIP.name);
   expect(await page.evaluate(() => window.localStorage.getItem('ride_offline_copy_v1'))).toBeNull();
 });
 
@@ -64,3 +70,74 @@ test('a very long trip opens read-only after a restart with no signal, then full
   await expect.poll(() => page.evaluate(() => window.App._offlineReadOnly)).toBeFalsy();
   expect(apiCalls.filter(call => call.method !== 'GET')).toEqual([]);
 });
+
+// --- UI batch 4: one message, never two; both notices readable together; nothing covered. ---
+
+const goOffline = page => page.evaluate(() => {
+  Object.defineProperty(window.navigator, 'onLine', { value: false, configurable: true });
+  window.dispatchEvent(new window.Event('offline'));
+});
+const settled = page => page.waitForTimeout(700); // longer than the bottom message's fade-in
+const box = (page, selector) => page.locator(selector).boundingBox();
+
+test('losing signal says so once, at the top, and warns about the map picture', async ({ page }) => {
+  await openTrip(page);
+  await dropConnection(page);
+  await goOffline(page);
+  await settled(page);
+  await shot(page, `${test.info().project.name}-signal-lost`);
+  await expect(page.locator('#offlineBar')).toContainText('No connection');
+  await expect(page.locator('#offlineBar')).toContainText('map picture may be missing');
+  await expect(page.locator('#toast')).toHaveCSS('opacity', '0');
+});
+
+test('a restart with no signal says so once, at the top, and warns about the map picture', async ({ page }) => {
+  await openTrip(page);
+  await dropConnection(page);
+  await page.goto('/');
+  await expect(page.locator('#offlineBar')).toContainText('read-only');
+  await settled(page);
+  await shot(page, `${test.info().project.name}-restart-one-message`);
+  await expect(page.locator('#offlineBar')).toContainText('map picture may be missing');
+  await expect(page.locator('#toast')).toHaveCSS('opacity', '0');
+});
+
+test('the not-saved warning is readable while the connection bar shows, then goes away', async ({ page, apiState }) => {
+  Object.assign(apiState.trip, { route: longRoute(...TOO_BIG), alternative_routes: [] });
+  await openTrip(page);
+  await dropConnection(page);
+  await goOffline(page);
+  await expect(page.locator('#offlineNote')).toBeVisible();
+  const [bar, note] = [await box(page, '#offlineBar'), await box(page, '#offlineNote')];
+  expect(note.y).toBeGreaterThanOrEqual(bar.y + bar.height);
+  await shot(page, `${test.info().project.name}-both-notices`); // last: a picture can take longer than the note stays
+  await expect(page.locator('#offlineNote')).toBeHidden({ timeout: 25_000 });
+  await expect(page.locator('#offlineBar')).toBeVisible();
+});
+
+test('the offline bar never covers the side menu', async ({ page }) => {
+  test.skip(page.viewportSize().width < 768, 'The menu is a drawer over everything on phones.');
+  await openTrip(page);
+  await dropConnection(page);
+  await goOffline(page);
+  await settled(page);
+  await shot(page, `${test.info().project.name}-side-menu`);
+  const [bar, menu] = [await box(page, '#offlineBar'), await box(page, '#sideMenu')];
+  expect(bar.x).toBeGreaterThanOrEqual(menu.x + menu.width);
+  await page.evaluate(() => document.body.classList.add('sidebar-collapsed'));
+  await expect.poll(async () => (await box(page, '#offlineBar')).x).toBeLessThan(20);
+});
+
+for (const colorScheme of ['light', 'dark']) {
+  test(`the map buttons look like the zoom buttons (${colorScheme} phone theme)`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme });
+    await openTrip(page);
+    await showView(page, 'map');
+    await settled(page);
+    await shot(page, `${test.info().project.name}-map-buttons-${colorScheme}`);
+    const look = selector => page.locator(selector).evaluate(el => { const s = window.getComputedStyle(el); return s.backgroundColor; });
+    const zoom = await look('.leaflet-control-zoom-in');
+    expect(await look('#locateBtn')).toBe(zoom);
+    if (await page.locator('#fullscreenBtn').isVisible()) expect(await look('#fullscreenBtn')).toBe(zoom);
+  });
+}

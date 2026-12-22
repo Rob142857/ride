@@ -548,7 +548,8 @@ Object.assign(App, {
       UI.renderTrips(orderedTrips, currentId);
     } catch (error) {
       console.error('Failed to load trips list:', error);
-      UI.showToast('Unable to load trips from server.', 'error');
+      // With no connection the top bar has already said so.
+      if (error?.status !== 0 || !document.getElementById('offlineBar')?.classList.contains('show')) UI.showToast('Unable to load trips from server.', 'error');
     }
     finish();
   },

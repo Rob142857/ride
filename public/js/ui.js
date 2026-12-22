@@ -826,7 +826,8 @@ const UI = {
     }
 
     // Show toast
-    setTimeout(() => {
+    clearTimeout(this.toastShowTimeout);
+    this.toastShowTimeout = setTimeout(() => {
       toast.classList.remove('hidden');
     },10);
 
@@ -834,6 +835,13 @@ const UI = {
     this.toastTimeout = setTimeout(() => {
       toast.classList.add('hidden');
     }, type === 'error' ? 6000 : 3000);
+  },
+
+  /** Take the bottom message away now, also when it is only about to appear. */
+  clearToast() {
+    clearTimeout(this.toastShowTimeout);
+    clearTimeout(this.toastTimeout);
+    document.getElementById('toast')?.classList.add('hidden');
   },
 
   /**
