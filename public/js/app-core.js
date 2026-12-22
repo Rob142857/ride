@@ -211,6 +211,8 @@ const App = {
         await this.loadInitialTrip();
         UI.switchView('trips');
       }
+    } else if (await this._openOfflineCopy()) {
+      // No connection at start-up: the last opened trip is showing, read-only.
     } else {
       await this.loadInitialTrip();
       // First visit: keep the map (with the sample ride) showing behind the welcome card; Begin returns to Trips.
@@ -226,9 +228,50 @@ const App = {
     this.isOnline = online;
     UI.showToast(online ? 'Back online' : 'You are offline', online ? 'success' : 'info');
     if (online) this.flushPendingRides?.();
+    if (online && this._offlineReadOnly) window.location.reload();
+  },
+
+  /* --- Offline copy of the last opened trip (Rob 22 Dec: "Yes, keep last trip") ---
+     One trip, on this phone only, for the signed-in user only, read-only when used.
+     Removed on sign-out, session expiry and account switch. */
+  _offlineKey: 'ride_offline_copy_v1',
+
+  _saveOfflineCopy(trip) {
+    try {
+      if (!trip?.id || !this.currentUser?.id || this._offlineReadOnly) return;
+      const text = JSON.stringify({ userId: this.currentUser.id, savedAt: new Date().toISOString(), trip });
+      if (text.length > 1500000) return; // too big for phone storage: keep nothing rather than half
+      localStorage.setItem(this._offlineKey, text);
+    } catch (_) { /* storage full or blocked: no offline copy, nothing else changes */ }
+  },
+
+  _clearOfflineCopy() {
+    try { localStorage.removeItem(this._offlineKey); } catch (_) { /* ignore */ }
+  },
+
+  /** Open the saved copy read-only when the sign-in check failed for a connection reason. */
+  async _openOfflineCopy() {
+    try {
+      if (this.currentUser || this._authState !== 'ERROR') return false;
+      const saved = JSON.parse(localStorage.getItem(this._offlineKey) || 'null');
+      if (!saved?.trip?.id || !saved.userId) return false;
+      this._offlineReadOnly = true;
+      this.loadTripData(saved.trip);
+      UI.hideAuthGate();
+      UI.switchView('map');
+      this._showOfflineNotice('copy');
+      return true;
+    } catch (_) {
+      this._offlineReadOnly = false;
+      return false;
+    }
   },
 
   ensureEditable(action = 'make changes') {
+    if (this._offlineReadOnly) {
+      UI.showToast('Offline copy: read-only until you are back online.', 'info');
+      return false;
+    }
     if (!this.currentUser || !this.useCloud) {
       UI.showToast(`Sign in to ${action}.`, 'error');
       UI.showAuthGate('Signed out');

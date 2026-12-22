@@ -32,6 +32,7 @@ Object.assign(App, {
         break;
 
       case 'UNAUTHENTICATED':
+        this._clearOfflineCopy?.();
         this.endRideForTripSwitch?.();
         this.currentUser = null;
         this.useCloud = false;
@@ -72,6 +73,7 @@ Object.assign(App, {
         const lastUserId = localStorage.getItem('ride_last_user_id');
         if ((this.currentUser?.id && this.currentUser.id !== user.id) || (lastUserId && lastUserId !== user.id)) {
           this.endRideForTripSwitch?.();
+          this._clearOfflineCopy?.();
           this._clearTripUI();
           Storage.clearTrips();
           Storage.setTripOrder([]);
@@ -114,10 +116,52 @@ Object.assign(App, {
       return;
     }
     const kind = detail?.kind;
+    if (this.currentUser && (kind === 'network' || kind === 'server')) {
+      // A dropped connection is not a sign-out: keep the rider, the trip and the screen.
+      this._showOfflineNotice(kind);
+      return;
+    }
     const reason = kind === 'network'
       ? 'Signed out — connection lost.'
       : 'Signed out — server unavailable.';
     this._setAuthState('ERROR', reason);
+  },
+
+  /** Small bar while the connection is down; checks again when the phone says it is online and every 20 s. */
+  _showOfflineNotice(kind) {
+    let bar = document.getElementById('offlineBar');
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.id = 'offlineBar';
+      bar.setAttribute('role', 'status');
+      bar.setAttribute('aria-live', 'polite');
+      document.body.appendChild(bar);
+    }
+    bar.textContent = kind === 'copy'
+      ? 'Offline: showing your last opened trip, read-only. It opens fully when you are back online.'
+      : kind === 'network'
+        ? 'No connection. Your trip stays open; changes may not save until you are back online.'
+        : 'Ride is not answering right now. Your trip stays open; trying again soon.';
+    bar.classList.add('show');
+    if (this._offlineTimer) return;
+    const recheck = async () => {
+      try {
+        const user = await API.auth.getUser();
+        if (user) this._hideOfflineNotice();
+        else this.handleAuthExpired();
+      } catch (error) {
+        if (error?.status === 401) { this._hideOfflineNotice(); this.handleAuthExpired(); }
+      }
+    };
+    this._offlineOnline = () => recheck();
+    window.addEventListener('online', this._offlineOnline);
+    this._offlineTimer = setInterval(recheck, 20000);
+  },
+
+  _hideOfflineNotice() {
+    document.getElementById('offlineBar')?.classList.remove('show');
+    if (this._offlineTimer) { clearInterval(this._offlineTimer); this._offlineTimer = null; }
+    if (this._offlineOnline) { window.removeEventListener('online', this._offlineOnline); this._offlineOnline = null; }
   },
 
   handleAuthErrorFromUrl(code, description) {
