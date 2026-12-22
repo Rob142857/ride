@@ -22,6 +22,7 @@ const STATIC_ASSETS = [
   '/index.html',
   '/manifest.json',
   '/css/app.css',
+  '/css/route-components.css',
   '/css/global.css',
   '/css/ride-mode.css',
   '/css/itinerary.css',

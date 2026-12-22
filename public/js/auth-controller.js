@@ -59,7 +59,7 @@ Object.assign(App, {
         localStorage.removeItem('ride_last_user_id');
         this.updateUserUI();
         if (hadUser || prev === 'AUTHENTICATED') this._clearTripUI();
-        if (reason) UI.showToast(reason, 'error');
+        if (reason && !this._offlineReadOnly) UI.showToast(reason, 'error');
         if (!this.isSharedView && !UI.isLandingGateVisible()) {
           this._showGate(reason || 'Auth error');
         }
@@ -80,9 +80,10 @@ Object.assign(App, {
       if (user && this._offlineReadOnly) {
         // The connection is back while the read-only copy was showing: open everything properly.
         window.location.reload();
-        return true;
+        return false;
       }
       if (user) {
+        this._hideOfflineNotice?.();
         this._dropOfflineCopyOfOtherUser?.(user.id);
         const lastUserId = localStorage.getItem('ride_last_user_id');
         if ((this.currentUser?.id && this.currentUser.id !== user.id) || (lastUserId && lastUserId !== user.id)) {

@@ -38,5 +38,7 @@ s=mk('a');await s.A.checkAuth();s.A.loadTripData({id:'t'});s.A.handleConnectionL
 assert.equal(s.els.offlineBar.classList.has('show'),false);assert.equal(s.hasTick(),false);assert.equal(s.data.has(K),false);
 // 8 a trip too big to save leaves no older trip as "last opened"
 s=mk('a');await s.A.checkAuth();s.A.loadTripData({id:'small'});s.A.loadTripData({id:'big',x:'y'.repeat(1600000)});assert.equal(s.data.has(K),false);
-console.log('Offline copy checks passed (8 cases).');
+// 9 the gate itself refuses to cover the copy, whoever calls it (closeModal of the login box calls it directly)
+const uiSrc=fs.readFileSync(D+'ui.js','utf8');assert.match(uiSrc,/showAuthGate\(statusText = 'Signed out'\) \{\s*\/\/[^\n]*\n\s*if \(window\.App\?\._offlineReadOnly\) return;/);
+console.log('Offline copy checks passed (9 cases).');
 })().catch(e=>{console.error(e);process.exitCode=1;});

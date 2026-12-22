@@ -228,7 +228,6 @@ const App = {
     this.isOnline = online;
     UI.showToast(online ? 'Back online' : 'You are offline', online ? 'success' : 'info');
     if (online) this.flushPendingRides?.();
-    if (online && this._offlineReadOnly) window.location.reload();
   },
 
   /* --- Offline copy of the last opened trip (Rob 22 Dec: "Yes, keep last trip") ---
