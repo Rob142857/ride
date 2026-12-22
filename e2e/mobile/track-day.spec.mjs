@@ -74,3 +74,13 @@ test('leaving the map keeps the card out of the way of a trip with stops', async
   await openTrip(page);
   await expect(page.locator('.track-card')).toHaveCount(0);
 });
+
+test('the install banner waits while a day card is showing', async ({ page }) => {
+  await openTrip(page);
+  await expect(page.locator('.track-card')).toBeVisible();
+  const banner = page.locator('#installBanner');
+  await banner.evaluate(el => el.classList.remove('hidden'));
+  await expect(banner).toBeHidden();
+  await page.evaluate(() => window.RideTrackDay.clear(window.MapManager.map));
+  await expect(banner).toBeVisible();
+});

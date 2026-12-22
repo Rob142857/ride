@@ -489,6 +489,8 @@ body.ride-mode .leaflet-control-zoom {
 .track-card-legend i { display: inline-block; width: 14px; height: 5px; margin-right: 5px; border-radius: 3px; vertical-align: middle; }
 .track-card-hint { color: #cbd5e1; }
 body.ride-mode .track-card { display: none; }
+/* The install banner sits in the same place and hid the day summary. */
+body:has(.track-card) .install-banner { display: none; }
 
 /* Leaflet sets its own font on the map; use the app's. */
 .track-popup-shell { font-family: var(--font-sans); }
