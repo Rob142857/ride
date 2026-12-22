@@ -23,7 +23,7 @@ export const AccountHandler = {
   async deleteAllUserData(context) {
     const { env, user } = context;
     // Only a body of exactly {"delete_account": true} also removes the account itself; anything else keeps the old behaviour (data only).
-    let deleteAccount = false;
+    let deleteAccount;
     try {
       const body = await parseBody(context.request);
       deleteAccount = body?.delete_account === true;
