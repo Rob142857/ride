@@ -230,6 +230,21 @@ test('privacy: every path that returns a trip hides the code of a locked trip (l
   assert.equal(unlocked.json.trip.is_public, 0);
 });
 
+test('track: optional kmh is stored and returned; a point without it stays without it; bad values are refused', async () => {
+  const s = await setup();
+  const token = await s.makeToken([...TRACK, 'ridelogs:read']);
+  const trip = await trackTrip(s, token);
+  const pts = points(3).map((p, i) => (i === 1 ? p : { ...p, kmh: 80.5 + i }));
+  assert.equal((await push(s, token, trip.id, pts)).json.inserted, 3);
+  const logs = (await s.call('GET', `/api/trips/${trip.id}/ride-logs`, { token: token.secret })).json.logs;
+  assert.deepEqual(logs[0].track.map(p => p.kmh), [80.5, undefined, 82.5]);
+  for (const kmh of [-1, 251, '80', true]) {
+    const res = await push(s, token, trip.id, [{ ...points(1)[0], kmh }]);
+    assert.equal(res.status, 400);
+    assert.equal(res.json.error, 'invalid_point');
+  }
+});
+
 test('privacy: the shared payload of an unlocked, shared former track trip has no track points', async () => {
   const s = await setup();
   const track = await s.makeToken(TRACK);

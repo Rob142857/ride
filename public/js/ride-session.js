@@ -56,7 +56,9 @@ Object.assign(App, {
     try {
       const logs = await API.rideLogs.list(tripId);
       if (this.currentUser?.id === userId && this.currentTrip?.id === tripId && !this.isRiding) {
-        MapManager.drawRideLogs(logs, { trackOnly: !(this.currentTrip?.waypoints?.length) });
+        const trackOnly = !this.currentTrip.waypoints?.length;
+        if (!trackOnly && window.RideTrackDay) window.RideTrackDay._fitted = null;
+        MapManager.drawRideLogs(logs, { trackOnly, tripId, journal: this.currentTrip.journal });
       }
     } catch (_) { /* queued points remain available for the next connection */ }
   }

@@ -713,13 +713,13 @@ export const TOOLS = [
   {
     name: 'append_track',
     title: 'Append GPS points to a track trip',
-    description: `Add GPS points (oldest first, at most ${TRACK_POINTS_PER_CALL}) to a private track trip this token created. Points at or before the last stored time are skipped, so sending the same points again is safe. Each t is ISO 8601 with Z or an offset, no more than 5 minutes ahead or 30 days old. Location history: use it only for what the user asked.`,
+    description: `Add GPS points (oldest first, at most ${TRACK_POINTS_PER_CALL}) to a private track trip this token created. Points at or before the last stored time are skipped, so sending the same points again is safe. Each t is ISO 8601 with Z or an offset, no more than 5 minutes ahead or 30 days old. kmh is the optional speed at that point (0-250). Location history: use it only for what the user asked.`,
     scopes: [['track.write', 'trips.write']],
     enabled: importEnabled,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: input({
       trip_id: TRIP_ID,
-      points: list(input({ t: ISO_TIME, lat: LAT, lng: LNG }, ['t', 'lat', 'lng']), { minItems: 1, maxItems: TRACK_POINTS_PER_CALL })
+      points: list(input({ t: ISO_TIME, lat: LAT, lng: LNG, kmh: num(0, 250) }, ['t', 'lat', 'lng']), { minItems: 1, maxItems: TRACK_POINTS_PER_CALL })
     }, ['trip_id', 'points']),
     outputSchema: output({
       received: { type: 'integer' }, inserted: { type: 'integer' }, duplicates: { type: 'integer' }, skipped_before_mark: { type: 'integer' },
@@ -763,7 +763,7 @@ export const TOOLS = [
       log: output({
         ...rideLogSummarySchema.properties,
         simplified: { type: 'boolean' },
-        track: list(output({ lat: { type: 'number' }, lng: { type: 'number' }, t: { anyOf: [{ type: 'number' }, { type: 'string' }] } }, ['lat', 'lng']))
+        track: list(output({ lat: { type: 'number' }, lng: { type: 'number' }, t: { anyOf: [{ type: 'number' }, { type: 'string' }] }, kmh: { type: 'number' } }, ['lat', 'lng']))
       }, ['id', 'point_count', 'simplified', 'track'])
     }, ['log']),
     async run(tc, args) {

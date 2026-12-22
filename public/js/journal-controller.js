@@ -41,6 +41,16 @@ Object.assign(App, {
     UI.openModal('noteModal');
   },
 
+  /** A new note at a place on the map. Private unless the rider unticks it, because it holds a location. */
+  startNoteAt(location, title) {
+    if (!this.ensureEditable('add notes')) return;
+    this._pendingNoteLocation = location;
+    document.getElementById('noteTitle').value = title;
+    document.getElementById('notePrivate').checked = true;
+    UI.openModal('noteModal');
+    document.getElementById('noteContent').focus();
+  },
+
   pickJournalAttachment(entryId) {
     const fileInput = document.getElementById('journalAttachmentFile');
     const fileName = document.getElementById('journalAttachmentFileName');
@@ -83,7 +93,8 @@ Object.assign(App, {
     try {
       entry = await API.journal.add(this.currentTrip.id, {
         title: data.title, content: data.content,
-        is_private: data.isPrivate, tags: data.tags
+        is_private: data.isPrivate, tags: data.tags,
+        ...(data.location ? { location: data.location } : {})
       });
       if (!this.currentTrip.journal) this.currentTrip.journal = [];
       entry.attachments = [];
