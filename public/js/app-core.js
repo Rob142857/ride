@@ -239,7 +239,9 @@ const App = {
   _packOfflineTrip(trip) {
     const others = trip.alternativeRoutes || trip.alternative_routes || [];
     const chosen = trip.route?.coordinates?.length ? trip.route : others[trip.activeRouteIndex ?? trip.active_route_index ?? 0];
-    const route = chosen ? { ...chosen } : trip.route;
+    // Working fields (all start with _) hold the routes again and are rebuilt when needed.
+    const plain = object => Object.fromEntries(Object.entries(object).filter(([key]) => !key.startsWith('_')));
+    const route = chosen ? plain(chosen) : trip.route;
     const line = route?.coordinates;
     if (Array.isArray(line) && line.every(p => p && Object.keys(p).length === 2 && Number.isFinite(p.lat) && Number.isFinite(p.lng))) {
       let lat = 0, lng = 0;
@@ -251,7 +253,7 @@ const App = {
       }).join(' ');
       delete route.coordinates;
     }
-    return { ...trip, route, alternativeRoutes: [], alternative_routes: [], activeRouteIndex: 0, active_route_index: 0 };
+    return { ...plain(trip), route, alternatives: undefined, alternativeRoutes: [], alternative_routes: [], activeRouteIndex: 0, active_route_index: 0 };
   },
 
   _unpackOfflineTrip(trip) {
@@ -271,9 +273,28 @@ const App = {
       if (this.isSharedView || !trip?.id || !this.currentUser?.id || this._offlineReadOnly) return;
       this._clearOfflineCopy(); // never keep an older trip as the "last opened" if this one cannot be saved
       const text = JSON.stringify({ userId: this.currentUser.id, savedAt: new Date().toISOString(), trip: this._packOfflineTrip(trip) });
-      if (text.length > 1500000) return; // too big for phone storage: keep nothing rather than half
+      if (text.length > 1500000) return this._tellNoOfflineCopy(trip.id); // too big for phone storage: keep nothing rather than half
       localStorage.setItem(this._offlineKey, text);
-    } catch (_) { /* storage full or blocked: no offline copy, nothing else changes */ }
+      this._noOfflineCopyTold = null;
+      document.getElementById('offlineNote')?.classList.remove('show');
+    } catch (_) { this._tellNoOfflineCopy(trip?.id); } // storage full or blocked: no offline copy, nothing else changes
+  },
+
+  /** Said once for each trip, not after every edit. Its own bar, because the next toast would wipe it. */
+  _tellNoOfflineCopy(tripId) {
+    if (this._noOfflineCopyTold === tripId) return;
+    this._noOfflineCopyTold = tripId;
+    let note = document.getElementById('offlineNote');
+    if (!note) {
+      note = document.createElement('div');
+      note.id = 'offlineNote';
+      note.setAttribute('role', 'status');
+      document.body.appendChild(note);
+    }
+    note.textContent = "This trip isn't saved for offline. You will need a connection to open it.";
+    note.classList.add('show');
+    clearTimeout(this._offlineNoteTimer);
+    this._offlineNoteTimer = setTimeout(() => note.classList.remove('show'), 10000);
   },
 
   _clearOfflineCopy() {

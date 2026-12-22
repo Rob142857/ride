@@ -4224,7 +4224,8 @@ body:has(.modal:not(.hidden)) .install-banner {
 }
 
 /* Connection-lost bar: the trip stays open (UI review 22 Dec). */
-#offlineBar {
+#offlineBar,
+#offlineNote {
   position: fixed;
   left: 8px;
   right: 8px;
@@ -4241,5 +4242,8 @@ body:has(.modal:not(.hidden)) .install-banner {
   line-height: 1.35;
   text-align: center;
 }
-#offlineBar.show { display: block; }
+#offlineNote { z-index: 109; }
+#offlineBar.show,
+#offlineNote.show { display: block; }
+body.ride-mode #offlineNote,
 body.ride-mode #offlineBar { display: none !important; }
