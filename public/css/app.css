@@ -239,6 +239,11 @@ body {
   width: min(520px, 100%);
 }
 
+/* The landing card sits over the bottom nav on phones: hide the nav while it is up. */
+body:has(.landing-gate:not(.hidden)) #bottomNav { visibility: hidden; }
+/* Phone sideways: no room for the sample-ride label. */
+@media (max-height: 500px) { .landing-gate-caption { display: none; } }
+
 .landing-gate-card {
   background: rgba(18, 20, 31, 0.96);
   border: 1px solid var(--border-elegant);
@@ -268,7 +273,7 @@ body {
 @media (max-width: 767px) {
   .landing-gate { align-items: flex-end; padding: 0; }
   .landing-gate-shell { width: 100%; }
-  .landing-gate-card { border-radius: var(--radius) var(--radius) 0 0; padding: 22px 20px 28px; }
+  .landing-gate-card { border-radius: var(--radius) var(--radius) 0 0; padding: 22px 20px calc(28px + var(--safe-area-bottom)); }
   .landing-gate-title { font-size: 2.6rem; }
   .landing-gate-caption { top: 64px; right: auto; left: 16px; }
 }
@@ -658,7 +663,7 @@ body:has(.modal:not(.hidden)) .install-banner {
 #fullscreenBtn.floating-btn {
   position: absolute;
   right: 12px;
-  bottom: calc(var(--nav-height) + var(--safe-area-bottom) +88px);
+  bottom: calc(var(--nav-height) + var(--safe-area-bottom) + 88px);
   z-index: 2;
   pointer-events: auto;
 }
@@ -697,7 +702,7 @@ body:has(.modal:not(.hidden)) .install-banner {
 /* Attribution: keep visible inside map, clear of chrome */
 .leaflet-control-attribution {
   position: absolute !important;
-  top: calc(var(--header-height) + var(--safe-area-top) +8px);
+  top: calc(var(--header-height) + var(--safe-area-top) + 8px);
   right: 8px;
   z-index: 2 !important;
   max-width: calc(100vw - 16px);
@@ -863,6 +868,7 @@ body:has(.modal:not(.hidden)) .install-banner {
 
 /* Icon Button — Glassmorphic */
 .icon-btn {
+  color: var(--text-primary);
   width: 40px;
   height: 40px;
   border: 1px solid rgba(255, 255, 255, 0.1);
@@ -4212,4 +4218,9 @@ body:has(.modal:not(.hidden)) .install-banner {
   .waypoints-toolbar #searchWaypointPlaceBtn span {
     display: inline;
   }
+}
+
+/* Long messages wrap on phones instead of running past the box (UI review 22 Dec). */
+@media (max-width: 767px) {
+  #toast { white-space: normal; max-width: calc(100vw - 32px); text-align: center; }
 }

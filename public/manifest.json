@@ -22,15 +22,8 @@
       "purpose": "any maskable"
     }
   ],
-  "categories": ["navigation", "travel"],
-  "share_target": {
-    "action": "/share",
-    "method": "POST",
-    "enctype": "application/x-www-form-urlencoded",
-    "params": {
-      "title": "title",
-      "text": "text",
-      "url": "url"
-    }
-  }
+  "categories": [
+    "navigation",
+    "travel"
+  ]
 }
