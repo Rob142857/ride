@@ -87,7 +87,7 @@ test('losing signal says so once, at the top, and warns about the map picture', 
   await settled(page);
   await shot(page, `${test.info().project.name}-signal-lost`);
   await expect(page.locator('#offlineBar')).toContainText('No connection');
-  await expect(page.locator('#offlineBar')).toContainText('map picture may be missing');
+  await expect(page.locator('#offlineBar')).toContainText('Map pictures may be missing');
   await expect(page.locator('#toast')).toHaveCSS('opacity', '0');
 });
 
@@ -98,7 +98,7 @@ test('a restart with no signal says so once, at the top, and warns about the map
   await expect(page.locator('#offlineBar')).toContainText('read-only');
   await settled(page);
   await shot(page, `${test.info().project.name}-restart-one-message`);
-  await expect(page.locator('#offlineBar')).toContainText('map picture may be missing');
+  await expect(page.locator('#offlineBar')).toContainText('Map pictures may be missing');
   await expect(page.locator('#toast')).toHaveCSS('opacity', '0');
 });
 
@@ -139,5 +139,44 @@ for (const colorScheme of ['light', 'dark']) {
     const zoom = await look('.leaflet-control-zoom-in');
     expect(await look('#locateBtn')).toBe(zoom);
     if (await page.locator('#fullscreenBtn').isVisible()) expect(await look('#fullscreenBtn')).toBe(zoom);
+  });
+}
+
+test('the not-saved warning waits while a dialog covers it', async ({ page, apiState }) => {
+  Object.assign(apiState.trip, { route: longRoute(...TOO_BIG), alternative_routes: [] });
+  await openTrip(page);
+  await expect(page.locator('#offlineNote')).toBeVisible();
+  await page.evaluate(() => window.UI.openModal('settingsModal'));
+  await page.waitForTimeout(13_000); // longer than the note's ten seconds
+  await expect(page.locator('#offlineNote')).toBeVisible();
+  await page.evaluate(() => window.UI.closeModal('settingsModal'));
+  await expect(page.locator('#offlineNote')).toBeHidden({ timeout: 25_000 });
+});
+
+for (const [width, height] of [[320, 568], [360, 640], [390, 844], [667, 375], [844, 390], [1280, 720]]) {
+  test(`the notices cover no heading or button at ${width}x${height}`, async ({ page, apiState }) => {
+    Object.assign(apiState.trip, { route: longRoute(...TOO_BIG), alternative_routes: [] });
+    await page.setViewportSize({ width, height });
+    await openTrip(page);
+    await dropConnection(page);
+    await goOffline(page);
+    await page.evaluate(() => { window.clearInterval(window.App._offlineNoteTimer); }); // keep both notices up
+    await expect(page.locator('#offlineNote')).toBeVisible();
+    expect((await box(page, '#offlineBar')).height).toBeLessThanOrEqual(56); // two lines at most
+    for (const view of ['map', 'waypoints', 'journal', 'itinerary', 'trips']) {
+      await showView(page, view);
+      await settled(page);
+      await shot(page, `${test.info().project.name}-notices-${width}x${height}-${view}`);
+      const covered = await page.evaluate(() => {
+        const notices = ['offlineBar', 'offlineNote'].map(id => document.getElementById(id).getBoundingClientRect());
+        return [...document.querySelectorAll('h1, h2, h3, button, a, input, select, textarea')].filter(el => {
+          const r = el.getBoundingClientRect();
+          if (!r.width || !r.height || !el.checkVisibility({ visibilityProperty: true })) return false;
+          const seen = document.elementsFromPoint(r.x + r.width / 2, r.y + r.height / 2)[0];
+          return seen && (el === seen || el.contains(seen)) && notices.some(n => r.x < n.right && r.right > n.x && r.y < n.bottom - 1 && r.bottom > n.y + 1);
+        }).map(el => el.id || el.textContent.trim().slice(0, 30));
+      });
+      expect(covered, view).toEqual([]);
+    }
   });
 }

@@ -295,12 +295,18 @@ const App = {
     note.classList.add('show');
     clearInterval(this._offlineNoteTimer);
     // Ten seconds that can be seen: a page busy drawing a huge trip gives one tick for the whole stall,
-    // and a phone in a pocket or the ride screen (which hides the note) gives none.
+    // and a phone in a pocket, the ride screen (which hides the note) or a dialog over it gives none.
     let seen = 0;
     this._offlineNoteTimer = setInterval(() => {
-      if (document.visibilityState === 'hidden' || this.isRiding) return;
+      if (document.visibilityState === 'hidden' || this.isRiding || this._dialogOpen()) return;
       if (++seen > 10) this._hideOfflineNote();
     }, 1000);
+  },
+
+  /** A dialog, the sign-in or welcome screen, or the phone menu lies over the page. */
+  _dialogOpen() {
+    return [...document.querySelectorAll('.modal:not(.hidden), [aria-modal="true"]:not(.hidden), #menuOverlay:not(.hidden)')]
+      .some(cover => cover.getClientRects().length > 0);
   },
 
   _hideOfflineNote() {

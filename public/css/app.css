@@ -4274,3 +4274,11 @@ body:has(.modal:not(.hidden)) .install-banner {
 #offlineBar.show,
 #offlineNote.show { display: block; }
 body.ride-mode #offlineStack { display: none; }
+/* What lies below the notices moves down, so no heading or button is covered. */
+.panel { top: calc(var(--header-height) + var(--safe-area-top) + var(--offline-space, 0px)); }
+#waypointsPanel .waypoints-drawer { max-height: min(72vh, 640px, 100%); }
+#map .leaflet-top { top: var(--offline-space, 0px); }
+@media (min-width: 768px) {
+  #waypointsPanel .waypoints-drawer { max-height: 100%; }
+  body .route-selector { top: calc(12px + var(--offline-space, 0px)); }
+}
