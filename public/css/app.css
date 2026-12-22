@@ -240,7 +240,7 @@ body {
 }
 
 /* The landing card sits over the bottom nav on phones: hide the nav while it is up. */
-body:has(.landing-gate:not(.hidden)) #bottomNav { visibility: hidden; }
+@media (max-width: 767px) { body:has(.landing-gate:not(.hidden)) #bottomNav { visibility: hidden; } }
 /* Phone sideways: no room for the sample-ride label. */
 @media (max-height: 500px) { .landing-gate-caption { display: none; } }
 
@@ -701,9 +701,7 @@ body:has(.modal:not(.hidden)) .install-banner {
 
 /* Attribution: keep visible inside map, clear of chrome */
 .leaflet-control-attribution {
-  position: absolute !important;
-  top: calc(var(--header-height) + var(--safe-area-top) + 8px);
-  right: 8px;
+  position: static !important;
   z-index: 2 !important;
   max-width: calc(100vw - 16px);
   background: rgba(16, 20, 38, 0.72) !important;
@@ -4222,5 +4220,5 @@ body:has(.modal:not(.hidden)) .install-banner {
 
 /* Long messages wrap on phones instead of running past the box (UI review 22 Dec). */
 @media (max-width: 767px) {
-  #toast { white-space: normal; max-width: calc(100vw - 32px); text-align: center; }
+  #toast { width: max-content; max-width: min(560px, calc(100vw - 32px)); white-space: normal; text-align: center; }
 }

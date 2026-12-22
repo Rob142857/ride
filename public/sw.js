@@ -150,12 +150,6 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // ── Share target redirect ──
-  if (url.pathname === '/share') {
-    event.respondWith(Response.redirect('/?shared=true'));
-    return;
-  }
-
   // ── App shell: network first, cache fallback ──
   const isAppShell = url.origin === self.location.origin && (
     url.pathname === '/' ||
