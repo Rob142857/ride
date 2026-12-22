@@ -86,6 +86,7 @@ export default [
         prompt: 'readonly',
         Request: 'readonly',
         Response: 'readonly',
+        Headers: 'readonly',
         // CommonJS export guard in files shared with the Node tests
         module: 'readonly',
       },

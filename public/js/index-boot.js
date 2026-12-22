@@ -7,6 +7,9 @@ if ('serviceWorker' in navigator) {
   // Listen for build updates pushed by the SW
   navigator.serviceWorker.addEventListener('message', (event) => {
     if (event.data && event.data.type === 'ride:update') {
+      // A page already on that build (opened while it was being saved for offline) has nothing to reload.
+      const own = document.querySelector('script[src*="js/index-boot.js?v="]')?.src.split('?v=')[1];
+      if (own === event.data.build) return;
       console.log('[App] New build detected:', event.data.build);
       if (typeof UI !== 'undefined' && UI.showToast) {
         UI.showToast('Updating…', 'info');

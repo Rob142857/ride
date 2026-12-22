@@ -1,19 +1,25 @@
 /**
- * Ride Service Worker — Build-aware caching with seamless updates
+ * Ride Service Worker — build-aware caching with seamless updates
  *
- * Strategy:
- *   App shell (HTML/CSS/JS/icons) → Network-first, cache fallback
- *   API requests                  → Network-only (never cached)
- *   Owned Australia map tiles     → Stale-while-revalidate (bounded cache)
- *   External map tiles            → Browser HTTP cache (provider rules)
- *   Routing                       → Network-only
+ *   App shell (HTML/CSS/JS/icons) → network first, saved copy when there is no signal
+ *   Map library (pinned, unpkg)   → saved copy first
+ *   API requests, routing         → network only (never cached)
+ *   Owned Australia map tiles     → stale-while-revalidate (bounded cache)
+ *   External map tiles            → browser HTTP cache (provider rules)
  *
- * On activate and every 2 minutes, polls /api/_build.
- * If the server build ID differs → purge app-shell cache, re-fetch assets,
- * and post a 'ride:update' message to all clients so they can reload.
+ * The app for offline use is kept as one whole set of files from one build, in its own cache. A new
+ * set is downloaded beside the old one and marked last. Only a marked, complete set is served, and only
+ * then are older ones removed: a lost signal or a stopped worker leaves the old set in use, and files of
+ * two builds never mix.
+ *
+ * At activation, on page loads and every 2 minutes the saved build is compared with /api/_build. A new
+ * build is saved first; then a 'ride:update' message lets open pages of an older build reload.
  */
 
-const CACHE_NAME = 'ride-v20';
+const VERSION = 20;
+const SET_PREFIX = `ride-v${VERSION}-set-`; // one whole app, one build
+const PAGES_CACHE = `ride-v${VERSION}-pages`; // shared trip pages and files of a build that is not saved yet
+const SET_MARK = '/__ride-set'; // written last; says which build the set is
 const TILES_CACHE = 'ride-owned-tiles-v1';
 const MAX_CACHED_TILES = 800;
 
@@ -77,8 +83,11 @@ const EXTERNAL_ASSETS = [
   'https://unpkg.com/leaflet-routing-machine@3.2.12/dist/leaflet-routing-machine.min.js'
 ];
 
-/* ── Build version tracking ──────────────────────────────────────────── */
-let knownBuildId = null;
+/* ── The saved app ───────────────────────────────────────────────────── */
+const versionOf = name => Number(/^ride-v(\d+)(?!\d)/.exec(name)?.[1] ?? NaN);
+const isHome = pathname => pathname === '/' || pathname === '/index.html';
+const isHtml = response => /^text\/html/i.test(response.headers.get('Content-Type') || '');
+const from = (cacheName, request, options) => caches.match(request, { ...options, cacheName }); // never creates the cache
 
 async function fetchBuildId() {
   try {
@@ -91,61 +100,197 @@ async function fetchBuildId() {
   }
 }
 
-async function checkForUpdate() {
-  const remoteBuild = await fetchBuildId();
-  if (!remoteBuild) return;
+/** A plain copy. A browser refuses a redirected response as a page, and /index.html redirects to / on the live site. */
+async function plainCopy(response) {
+  const headers = new Headers(response.headers);
+  headers.delete('Content-Encoding');
+  headers.delete('Content-Length');
+  return new Response(await response.blob(), { status: 200, headers });
+}
 
-  if (knownBuildId && remoteBuild !== knownBuildId) {
-    knownBuildId = remoteBuild;
+async function downloadAppFile(path) {
+  const response = await fetch(new Request(path, { cache: 'reload' }));
+  const page = isHome(path);
+  if (response.status !== 200 || (response.redirected && !page) || isHtml(response) !== page) throw new Error(`Not saved: ${path}`);
+  return response.redirected ? plainCopy(response) : response;
+}
 
-    // Purge app-shell cache, retaining the bounded cache of viewed owned tiles.
-    const keys = await caches.keys();
-    await Promise.all(keys.filter(k => k !== TILES_CACHE).map(k => caches.delete(k)));
+async function downloadLibrary(url) {
+  // Asked with CORS, so the answer can be checked: an opaque one could be an error page.
+  const response = await fetch(url, { mode: 'cors', credentials: 'omit' });
+  if (response.status !== 200 || response.redirected || isHtml(response)) throw new Error(`Not saved: ${url}`);
+  return response;
+}
 
-    // Re-populate with fresh assets
-    const cache = await caches.open(CACHE_NAME);
-    await cache.addAll(STATIC_ASSETS.map(u => new Request(u, { cache: 'reload' })));
-    // The purge took the map library too; without it nothing opens offline. Its host being down must not stop the update.
-    await cache.addAll(EXTERNAL_ASSETS).catch(() => undefined);
+async function savedLibrary(url) {
+  const held = await caches.match(url);
+  return held?.status === 200 ? held : undefined;
+}
 
-    // Tell every open tab to reload
-    const clients = await self.clients.matchAll({ type: 'window' });
-    clients.forEach(c => c.postMessage({ type: 'ride:update', build: remoteBuild }));
-  } else if (!knownBuildId) {
-    knownBuildId = remoteBuild;
+/** Every complete set of this worker's version, or null. The newest wins. */
+async function currentSet() {
+  const names = (await caches.keys()).filter(name => name.startsWith(SET_PREFIX));
+  const marks = await Promise.all(names.map(async name => {
+    const mark = await from(name, SET_MARK);
+    return mark ? { name, ...await mark.json() } : null;
+  }));
+  for (const set of marks.filter(Boolean).sort((a, b) => b.at - a.at)) {
+    const saved = new Set((await (await caches.open(set.name)).keys()).map(request => request.url));
+    if ([...STATIC_ASSETS, ...EXTERNAL_ASSETS].every(url => saved.has(new URL(url, self.location.origin).href))) return set;
+  }
+  return null;
+}
+
+/** What to serve with no signal: the current set, else the newest older version still here. Never a newer worker's. */
+async function servedSet() {
+  const current = await currentSet();
+  if (current) return current;
+  const older = (await caches.keys()).filter(name => versionOf(name) < VERSION && !name.endsWith('-pages'));
+  const sets = await Promise.all(older.map(async name => {
+    const mark = await from(name, SET_MARK);
+    const usable = await from(name, '/index.html') || await from(name, '/');
+    return usable ? { name, at: 0, ...(mark ? await mark.json() : {}) } : null;
+  }));
+  return sets.filter(Boolean).sort((a, b) => versionOf(b.name) - versionOf(a.name) || b.at - a.at)[0] || null;
+}
+
+/** Download the whole app into a new cache. Nothing in use is touched; a failure removes the part copy. */
+async function downloadSet() {
+  const at = Date.now();
+  const name = `${SET_PREFIX}${at}`;
+  const cache = await caches.open(name);
+  try {
+    // The libraries come first: they never change, so a held copy is as good as a new one.
+    for (const url of EXTERNAL_ASSETS) await cache.put(url, await savedLibrary(url) || await downloadLibrary(url));
+    const build = await fetchBuildId();
+    let stamp = null;
+    await Promise.all(STATIC_ASSETS.map(async path => {
+      const response = await downloadAppFile(path);
+      if (path === '/index.html') stamp = /\.js\?v=([^"'&]+)/.exec(await response.clone().text())?.[1] ?? null;
+      await cache.put(path, response);
+    }));
+    // A deploy during the download could mix two builds.
+    if (!build || await fetchBuildId() !== build) throw new Error('The build changed during the download');
+    await cache.put(SET_MARK, new Response(JSON.stringify({ build, stamp, at })));
+    return name;
+  } catch (error) {
+    await caches.delete(name);
+    throw error;
   }
 }
 
-/* ── Install ─────────────────────────────────────────────────────────── */
+/** Remove what the given complete set replaces. Never a newer version's cache, nor a download that may still be running. */
+async function removeOlder(set) {
+  await Promise.all((await caches.keys()).map(async name => {
+    const version = versionOf(name);
+    if (!(version <= VERSION) || name === set.name || name === PAGES_CACHE) return;
+    if (version === VERSION && name.startsWith(SET_PREFIX) && !await from(name, SET_MARK) &&
+        Date.now() - Number(name.slice(SET_PREFIX.length)) < 10 * 60 * 1000) return;
+    await caches.delete(name);
+  }));
+}
+
+let updating = null;
+let failures = 0;
+let retryAt = 0;
+let known = null; // the current set, remembered so page loads need not look it up for each file
+
+function checkForUpdate() {
+  updating ??= update().catch(() => undefined).finally(() => { updating = null; });
+  return updating;
+}
+
+async function update() {
+  const remoteBuild = await fetchBuildId();
+  if (!remoteBuild) return;
+  const before = await currentSet();
+  if (before?.build === remoteBuild) return removeOlder(before);
+  if (Date.now() < retryAt) return;
+  let name;
+  try {
+    name = await downloadSet();
+    failures = 0;
+  } catch {
+    // The saved app stays. After three failures wait, so a broken file does not eat mobile data.
+    if (++failures >= 3) retryAt = Date.now() + 30 * 60 * 1000;
+    return;
+  }
+  const after = await currentSet();
+  known = null;
+  if (after?.name !== name) return; // removed meanwhile (an older worker cleans up everything it does not know): try again later
+  await removeOlder(after);
+  if (!before) return;
+  await caches.delete(PAGES_CACHE); // those pages leaned on the set just replaced
+  const clients = await self.clients.matchAll({ type: 'window' });
+  clients.forEach(c => c.postMessage({ type: 'ride:update', build: after.build }));
+}
+
+/* ── Install and activate ────────────────────────────────────────────── */
 self.addEventListener('install', (event) => {
-  event.waitUntil(
-    caches.open(CACHE_NAME).then(async (cache) => {
-      await cache.addAll(STATIC_ASSETS.map(u => new Request(u, { cache: 'reload' })));
-      await cache.addAll(EXTERNAL_ASSETS);
-    })
-  );
+  event.waitUntil(downloadSet());
   self.skipWaiting();
 });
 
-/* ── Activate ────────────────────────────────────────────────────────── */
 self.addEventListener('activate', (event) => {
-  event.waitUntil(
-    (async () => {
-      // Clean legacy caches
-      const keys = await caches.keys();
-      await Promise.all(
-        keys
-          .filter(n => n !== CACHE_NAME && n !== TILES_CACHE)
-          .map(n => caches.delete(n))
-      );
-      await self.clients.claim();
-      await checkForUpdate();
-    })()
-  );
+  event.waitUntil((async () => {
+    await self.clients.claim();
+    // The previous worker may have removed the new set while it was downloading. Without a whole set nothing
+    // is deleted: the older app stays and is served, and every page load tries again.
+    const set = await currentSet();
+    if (set) await removeOlder(set);
+    // Pages wait for activation, so a slow download is not waited for longer than this.
+    else await Promise.race([checkForUpdate(), new Promise(resolve => { setTimeout(resolve, 10000); })]);
+  })());
 });
 
-/* ── Periodic build polling (every 2 min while SW is alive) ──────── */
 setInterval(() => checkForUpdate(), 2 * 60 * 1000);
+
+/* ── Serving the app ─────────────────────────────────────────────────── */
+
+/** Keep what the saved set does not have: shared trip pages, their own files, and files of another build under their exact address. */
+async function keep(request, response) {
+  const url = new URL(request.url);
+  if (request.mode === 'navigate' && isHome(url.pathname)) return;
+  known ??= currentSet();
+  const set = await known;
+  const stamp = url.searchParams.get('v');
+  if (set && STATIC_ASSETS.includes(url.pathname) && (!stamp || stamp === set.stamp)) return;
+  await (await caches.open(PAGES_CACHE)).put(request, response);
+}
+
+async function savedAnswer(request) {
+  const url = new URL(request.url);
+  const isPage = request.mode === 'navigate';
+  if (!(isPage && isHome(url.pathname))) {
+    const exact = await from(PAGES_CACHE, request);
+    if (exact) return exact.redirected ? plainCopy(exact) : exact;
+  }
+  const set = await servedSet();
+  if (!set) return undefined;
+  if (isPage) {
+    const page = (!set.build && await from(set.name, request)) || await from(set.name, '/index.html') || await from(set.name, '/');
+    return page?.redirected ? plainCopy(page) : page;
+  }
+  // Caches made before version 20 have no mark. Their exact address comes first, then the unversioned file.
+  if (!set.build) return await from(set.name, request) || from(set.name, request, { ignoreSearch: true });
+  const stamp = url.searchParams.get('v');
+  // A page of another build must not get this build's script.
+  return !stamp || !set.stamp || stamp === set.stamp ? from(set.name, url.pathname) : undefined;
+}
+
+async function libraryAnswer(request) {
+  const held = await savedLibrary(request.url);
+  if (held) return held;
+  let response;
+  try {
+    response = await downloadLibrary(request.url);
+  } catch {
+    return fetch(request);
+  }
+  // Put back, so the next start with no signal has it.
+  await caches.open(PAGES_CACHE).then(cache => cache.put(request.url, response.clone())).catch(() => undefined);
+  return response;
+}
 
 /* ── Fetch ───────────────────────────────────────────────────────────── */
 self.addEventListener('fetch', (event) => {
@@ -161,10 +306,15 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // ── App shell: network first, cache fallback ──
+  // ── Map library: only the pinned addresses ──
+  if (EXTERNAL_ASSETS.includes(url.href)) {
+    event.respondWith(libraryAnswer(request));
+    return;
+  }
+
+  // ── App shell: network first, saved copy when that fails ──
   const isAppShell = url.origin === self.location.origin && (
-    url.pathname === '/' ||
-    url.pathname === '/index.html' ||
+    isHome(url.pathname) ||
     url.pathname === '/manifest.json' ||
     url.pathname.startsWith('/css/') ||
     url.pathname.startsWith('/js/') ||
@@ -175,19 +325,10 @@ self.addEventListener('fetch', (event) => {
   if (isAppShell || isNavigation) {
     event.respondWith(
       fetch(request).then((response) => {
-        if (response && response.status === 200) {
-          const copy = response.clone();
-          event.waitUntil(caches.open(CACHE_NAME).then(c => c.put(request, copy)).catch(() => undefined));
-        }
+        if (response && response.status === 200) event.waitUntil(keep(request, response.clone()).catch(() => undefined));
+        if (isNavigation) event.waitUntil(checkForUpdate());
         return response;
-      }).catch(async () => {
-        const cache = await caches.open(CACHE_NAME);
-        // Deploy stamps script/style URLs with a build query. The precached
-        // unversioned shell must also work on the first offline reload. The exact
-        // build comes first, so an older script never meets a newer page or saved trip.
-        const cached = await cache.match(request) || await cache.match(request, { ignoreSearch: !isNavigation });
-        return cached || (isNavigation ? cache.match('/index.html') : undefined);
-      })
+      }).catch(async () => await savedAnswer(request) || Response.error())
     );
     return;
   }
@@ -242,11 +383,9 @@ self.addEventListener('fetch', (event) => {
           return response;
         }
         const copy = response.clone();
-        caches.open(CACHE_NAME).then(c => c.put(request, copy));
+        event.waitUntil(caches.open(PAGES_CACHE).then(c => c.put(request, copy)).catch(() => undefined));
         return response;
       });
-    }).catch(() => {
-      if (request.mode === 'navigate') return caches.match('/index.html');
     })
   );
 });

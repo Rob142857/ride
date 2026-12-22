@@ -289,7 +289,7 @@ async function tileFixture(options = {}) {
   };
   const context = vm.createContext({ URL, Request, Response, Promise,
     self: { location: { origin: 'https://ride.incitat.io' }, addEventListener(name, fn) { handlers[name] = fn; } },
-    caches: { async open() { return cache; } },
+    caches: { async open() { return cache; }, async keys() { return ['ride-v19']; }, match: cache.match }, Headers, Set, Date,
     setInterval() {},
     fetch: async () => {
       if (options.offline) throw new Error('offline');
@@ -422,6 +422,7 @@ async function tileFixture(options = {}) {
   t = await tileFixture({ cacheFailure: true });
   assert.equal(await (await t.request(owned)).text(), 'tile');
   t = await tileFixture({ offline: true });
+  t.storage.set('https://ride.incitat.io/index.html', new Response('precached page'));
   t.storage.set('https://ride.incitat.io/js/basemaps.js', new Response('precached script'));
   assert.equal(await (await t.request('https://ride.incitat.io/js/basemaps.js?v=new-build')).text(), 'precached script');
   t.storage.set('https://ride.incitat.io/css/app.css', new Response('precached style'));
