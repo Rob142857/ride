@@ -7,10 +7,10 @@ import { test, expect, openTrip, TRIP } from './fixtures.mjs';
 const shot = (page, name) => process.env.RIDE_SHOTS ? page.screenshot({ path: `${process.env.RIDE_SHOTS}/${name}.png` }) : null;
 const dropConnection = page => page.route('**/api/**', route => route.abort('internetdisconnected'));
 
-function longRoute(points = 63_000) {
+function longRoute(points = 63_000, zigzag = 0) {
   const [a, b] = [TRIP.waypoints[0], TRIP.waypoints.at(-1)];
   const coordinates = Array.from({ length: points }, (_, i) => {
-    const f = i / (points - 1), bend = Math.sin(f * Math.PI * 9) * 0.05;
+    const f = i / (points - 1), bend = Math.sin(f * Math.PI * 9) * 0.05 + (i % 2) * zigzag;
     return { lng: +(a.lng + (b.lng - a.lng) * f + bend).toFixed(5), lat: +(a.lat + (b.lat - a.lat) * f + bend).toFixed(5) };
   });
   return { coordinates, distance: 4_741_000, duration: 223_200, steps: [{ index: 0, text: 'Go' }] };
@@ -32,7 +32,7 @@ test('a dropped connection keeps the open trip on screen', async ({ page }) => {
 });
 
 test('a trip too big for the phone says so and still opens normally', async ({ page, apiState }) => {
-  const route = longRoute(260_000);
+  const route = longRoute(160_000, 0.2); // big jumps, so it stays too big even when packed
   Object.assign(apiState.trip, { route, alternative_routes: [] });
   await openTrip(page);
   await expect(page.getByText("This trip isn't saved for offline")).toBeVisible();

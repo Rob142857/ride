@@ -294,7 +294,10 @@ const App = {
     note.textContent = "This trip isn't saved for offline. You will need a connection to open it.";
     note.classList.add('show');
     clearTimeout(this._offlineNoteTimer);
-    this._offlineNoteTimer = setTimeout(() => note.classList.remove('show'), 10000);
+    // A huge trip keeps the page busy while it is drawn. The 10 seconds start when the page is free again, so the note is seen.
+    this._offlineNoteTimer = setTimeout(() => {
+      this._offlineNoteTimer = setTimeout(() => note.classList.remove('show'), 10000);
+    }, 1000);
   },
 
   _clearOfflineCopy() {
