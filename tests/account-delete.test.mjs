@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { AccountHandler } from '../api/account.js';
+import { URL } from 'node:url';
 
 const API = new URL('../api/', import.meta.url);
 const SESSION_MS = 30 * 24 * 60 * 60 * 1000;
