@@ -235,11 +235,42 @@ const App = {
      Removed on sign-out, session expiry and account switch. */
   _offlineKey: 'ride_offline_copy_v1',
 
+  /** The trip with its chosen route kept once and its line packed as small steps. Every point stays, to 6 decimals (about 10 cm). */
+  _packOfflineTrip(trip) {
+    const others = trip.alternativeRoutes || trip.alternative_routes || [];
+    const chosen = trip.route?.coordinates?.length ? trip.route : others[trip.activeRouteIndex ?? trip.active_route_index ?? 0];
+    const route = chosen ? { ...chosen } : trip.route;
+    const line = route?.coordinates;
+    if (Array.isArray(line) && line.every(p => p && Object.keys(p).length === 2 && Number.isFinite(p.lat) && Number.isFinite(p.lng))) {
+      let lat = 0, lng = 0;
+      route.packed = line.map(p => {
+        const y = Math.round(p.lat * 1e6), x = Math.round(p.lng * 1e6);
+        const step = `${y - lat},${x - lng}`;
+        lat = y; lng = x;
+        return step;
+      }).join(' ');
+      delete route.coordinates;
+    }
+    return { ...trip, route, alternativeRoutes: [], alternative_routes: [], activeRouteIndex: 0, active_route_index: 0 };
+  },
+
+  _unpackOfflineTrip(trip) {
+    if (typeof trip?.route?.packed !== 'string') return trip;
+    const { packed, ...route } = trip.route;
+    let lat = 0, lng = 0;
+    route.coordinates = packed ? packed.split(' ').map(step => {
+      const [y, x] = step.split(',').map(Number);
+      lat += y; lng += x;
+      return { lat: lat / 1e6, lng: lng / 1e6 };
+    }) : [];
+    return { ...trip, route };
+  },
+
   _saveOfflineCopy(trip) {
     try {
       if (this.isSharedView || !trip?.id || !this.currentUser?.id || this._offlineReadOnly) return;
       this._clearOfflineCopy(); // never keep an older trip as the "last opened" if this one cannot be saved
-      const text = JSON.stringify({ userId: this.currentUser.id, savedAt: new Date().toISOString(), trip });
+      const text = JSON.stringify({ userId: this.currentUser.id, savedAt: new Date().toISOString(), trip: this._packOfflineTrip(trip) });
       if (text.length > 1500000) return; // too big for phone storage: keep nothing rather than half
       localStorage.setItem(this._offlineKey, text);
     } catch (_) { /* storage full or blocked: no offline copy, nothing else changes */ }
@@ -264,7 +295,7 @@ const App = {
       const saved = JSON.parse(localStorage.getItem(this._offlineKey) || 'null');
       if (!saved?.trip?.id || !saved.userId) return false;
       this._offlineReadOnly = true;
-      this.loadTripData(saved.trip);
+      this.loadTripData(this._unpackOfflineTrip(saved.trip));
       UI.hideAuthGate();
       UI.switchView('map');
       this._showOfflineNotice('copy');

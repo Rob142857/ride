@@ -38,7 +38,16 @@ s=mk('a');await s.A.checkAuth();s.A.loadTripData({id:'t'});s.A.handleConnectionL
 assert.equal(s.els.offlineBar.classList.has('show'),false);assert.equal(s.hasTick(),false);assert.equal(s.data.has(K),false);
 // 8 a trip too big to save leaves no older trip as "last opened"
 s=mk('a');await s.A.checkAuth();s.A.loadTripData({id:'small'});s.A.loadTripData({id:'big',x:'y'.repeat(1600000)});assert.equal(s.data.has(K),false);
+// 10 a very long trip (63,000 points, route held three times) is saved, and comes back with every point and turn
+const line=[];let la=-34.53859,ln=146.59335;for(let i=0;i<63000;i++){la=+(la+Math.sin(i/50)*0.0007).toFixed(5);ln=+(ln+Math.cos(i/70)*0.0009).toFixed(5);line.push({lng:ln,lat:la})}
+const steps=[{index:0,text:'Go'},{index:62999,text:'Arrive'}],alt={coordinates:line,steps,distance:4741000,duration:223200},long={id:'long',name:'Long',waypoints:[{lat:1,lng:2}],route:alt,alternativeRoutes:[alt],alternative_routes:[alt],activeRouteIndex:0};
+const whole=JSON.stringify(long);s=mk('a');await s.A.checkAuth();s.A.loadTripData(long);assert.ok(s.data.get(K)?.length<1500000,'saved and small');assert.equal(JSON.stringify(long),whole,'the open trip is not changed by saving it');
+s=mk('net',{[K]:s.data.get(K)});await s.A.checkAuth();assert.equal(await s.A._openOfflineCopy(),true);
+const back=JSON.parse(JSON.stringify(s.A.currentTrip.route));assert.deepEqual(back.coordinates.map(p=>[p.lng,p.lat]),line.map(p=>[p.lng,p.lat]));assert.deepEqual(back.steps,steps);assert.equal(back.distance,4741000);assert.equal('packed' in back,false);
+// 11 no main route: the chosen alternative is the one kept; odd points (arrays, heights) are kept as they are
+s=mk('a');await s.A.checkAuth();const odd={coordinates:[[1,2],{lat:1,lng:2,ele:5}]};s.A.loadTripData({id:'t',route:null,alternativeRoutes:[alt,odd],activeRouteIndex:1});
+s=mk('net',{[K]:s.data.get(K)});await s.A.checkAuth();await s.A._openOfflineCopy();assert.deepEqual(JSON.parse(JSON.stringify(s.A.currentTrip.route)),odd);
 // 9 the gate itself refuses to cover the copy, whoever calls it (closeModal of the login box calls it directly)
 const uiSrc=fs.readFileSync(D+'ui.js','utf8');assert.match(uiSrc,/showAuthGate\(statusText = 'Signed out'\) \{\s*\/\/[^\n]*\n\s*if \(window\.App\?\._offlineReadOnly\) return;/);
-console.log('Offline copy checks passed (9 cases).');
+console.log('Offline copy checks passed (11 cases).');
 })().catch(e=>{console.error(e);process.exitCode=1;});
