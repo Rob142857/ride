@@ -145,7 +145,7 @@ Object.assign(App, {
     if (!this.currentTrip) { UI.showToast('No trip loaded', 'error'); return; }
     if (!this.currentUser || !this.useCloud) {
       UI.showToast('Sign in to record a ride', 'error');
-      UI.showAuthGate('Sign in to record a ride');
+      this._showGate('Sign in to record a ride');
       return;
     }
     const activeRoute = this.getActiveRoute();

@@ -4229,7 +4229,8 @@ body:has(.modal:not(.hidden)) .install-banner {
   left: 8px;
   right: 8px;
   top: calc(var(--header-height) + var(--safe-area-top) + 6px);
-  z-index: 450;
+  z-index: 110;
+  pointer-events: none;
   display: none;
   padding: 8px 12px;
   border-radius: 10px;
@@ -4241,3 +4242,4 @@ body:has(.modal:not(.hidden)) .install-banner {
   text-align: center;
 }
 #offlineBar.show { display: block; }
+body.ride-mode #offlineBar { display: none !important; }

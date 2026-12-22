@@ -33,6 +33,8 @@ Object.assign(App, {
 
       case 'UNAUTHENTICATED':
         this._clearOfflineCopy?.();
+        this._hideOfflineNotice?.();
+        if (this._offlineReadOnly) { this._offlineReadOnly = false; this._clearTripUI(); }
         this.endRideForTripSwitch?.();
         this.currentUser = null;
         this.useCloud = false;
@@ -45,7 +47,7 @@ Object.assign(App, {
         if (reason && prev !== 'CHECKING') UI.showToast(reason, prev === 'AUTHENTICATED' ? 'error' : 'info');
         if (!this.isSharedView && !UI.isLandingGateVisible()) {
           UI.closeModal('loginModal');
-          UI.showAuthGate(reason || 'Sign in to save & share');
+          this._showGate(reason || 'Sign in to save & share');
           window.RideInsights?.track('auth_gate_shown');
         }
         break;
@@ -59,17 +61,29 @@ Object.assign(App, {
         if (hadUser || prev === 'AUTHENTICATED') this._clearTripUI();
         if (reason) UI.showToast(reason, 'error');
         if (!this.isSharedView && !UI.isLandingGateVisible()) {
-          UI.showAuthGate(reason || 'Auth error');
+          this._showGate(reason || 'Auth error');
         }
         break;
     }
+  },
+
+  /** The sign-in gate never covers the read-only offline copy. */
+  _showGate(text) {
+    if (this._offlineReadOnly) return;
+    UI.showAuthGate(text);
   },
 
   async checkAuth() {
     this._setAuthState('CHECKING');
     try {
       const user = await API.auth.getUser();
+      if (user && this._offlineReadOnly) {
+        // The connection is back while the read-only copy was showing: open everything properly.
+        window.location.reload();
+        return true;
+      }
       if (user) {
+        this._dropOfflineCopyOfOtherUser?.(user.id);
         const lastUserId = localStorage.getItem('ride_last_user_id');
         if ((this.currentUser?.id && this.currentUser.id !== user.id) || (lastUserId && lastUserId !== user.id)) {
           this.endRideForTripSwitch?.();
@@ -102,7 +116,7 @@ Object.assign(App, {
   },
 
   handleAuthExpired() {
-    if (this._authState !== 'AUTHENTICATED') return;
+    if (this._authState !== 'AUTHENTICATED' && !this._offlineReadOnly) return;
     this._setAuthState('UNAUTHENTICATED', 'Session expired. Please sign in again.');
   },
 
@@ -111,14 +125,14 @@ Object.assign(App, {
       this._onRideRecorderStatus?.({ state: 'sync-pending' });
       return;
     }
-    if (this._authState !== 'AUTHENTICATED') {
-      if (!this.isSharedView) UI.showAuthGate('Sign in to save & share');
+    const kind = detail?.kind;
+    if ((this.currentUser || this._offlineReadOnly) && (kind === 'network' || kind === 'server')) {
+      // A dropped connection is not a sign-out: keep the rider, the trip and the screen.
+      this._showOfflineNotice(this._offlineReadOnly ? 'copy' : kind);
       return;
     }
-    const kind = detail?.kind;
-    if (this.currentUser && (kind === 'network' || kind === 'server')) {
-      // A dropped connection is not a sign-out: keep the rider, the trip and the screen.
-      this._showOfflineNotice(kind);
+    if (this._authState !== 'AUTHENTICATED') {
+      if (!this.isSharedView) this._showGate('Sign in to save & share');
       return;
     }
     const reason = kind === 'network'
@@ -147,7 +161,8 @@ Object.assign(App, {
     const recheck = async () => {
       try {
         const user = await API.auth.getUser();
-        if (user) this._hideOfflineNotice();
+        if (user && this._offlineReadOnly) window.location.reload();
+        else if (user) this._hideOfflineNotice();
         else this.handleAuthExpired();
       } catch (error) {
         if (error?.status === 401) { this._hideOfflineNotice(); this.handleAuthExpired(); }
@@ -197,7 +212,7 @@ Object.assign(App, {
       if (!landingSeen) {
         UI.showLandingGate();
       } else {
-        UI.showAuthGate('Sign in to save & share');
+        this._showGate('Sign in to save & share');
       }
       this.loginPromptShown = true;
     }
@@ -209,7 +224,7 @@ Object.assign(App, {
       if (this.currentUser) {
         this.showUserDropdown();
       } else {
-        UI.showAuthGate('Sign in to save & share');
+        this._showGate('Sign in to save & share');
       }
     });
   },

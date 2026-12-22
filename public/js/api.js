@@ -254,6 +254,7 @@ const API = {
     },
 
     async logout() {
+      try { localStorage.removeItem('ride_offline_copy_v1'); } catch (_) { /* ignore */ }
       await API.request('/auth/logout', { method: 'POST' });
     },
   },
