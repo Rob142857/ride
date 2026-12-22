@@ -189,6 +189,8 @@ const UI = {
   },
 
   showAuthGate(statusText = 'Signed out') {
+    // The read-only offline copy is never covered by the sign-in gate.
+    if (window.App?._offlineReadOnly) return;
     const gate = document.getElementById('authGate');
     const status = document.getElementById('authGateStatus');
     this.authGateLastStatus = statusText || 'Signed out';

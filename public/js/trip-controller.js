@@ -7,6 +7,11 @@ Object.assign(App, {
   /* --- Trip caching & versioning --- */
 
   markTripWritten(tripId) {
+    // Keep the phone's offline copy in step with saved edits (debounced).
+    if (tripId && this.currentTrip?.id === tripId) {
+      clearTimeout(this._offlineSaveTimer);
+      this._offlineSaveTimer = setTimeout(() => this._saveOfflineCopy?.(this.currentTrip), 1500);
+    }
     if (!tripId) return;
     if (!this.tripWriteClock) this.tripWriteClock = {};
     this.tripWriteClock[tripId] = Date.now();
@@ -213,6 +218,7 @@ Object.assign(App, {
     if (window.RideTrackDay && this.currentTrip?.id !== trip.id) window.RideTrackDay._fitted = null;
     this.currentTrip = trip;
     this.cacheTripData(trip);
+    this._saveOfflineCopy?.(trip);
     this._resetWaypointHistory();
     if (preservedHistory) this._restoreWaypointHistory(preservedHistory);
     UI.updateTripTitle(trip.name);

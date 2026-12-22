@@ -32,6 +32,9 @@ Object.assign(App, {
         break;
 
       case 'UNAUTHENTICATED':
+        this._clearOfflineCopy?.();
+        this._hideOfflineNotice?.();
+        if (this._offlineReadOnly) { this._offlineReadOnly = false; this._clearTripUI(); }
         this.endRideForTripSwitch?.();
         this.currentUser = null;
         this.useCloud = false;
@@ -44,7 +47,7 @@ Object.assign(App, {
         if (reason && prev !== 'CHECKING') UI.showToast(reason, prev === 'AUTHENTICATED' ? 'error' : 'info');
         if (!this.isSharedView && !UI.isLandingGateVisible()) {
           UI.closeModal('loginModal');
-          UI.showAuthGate(reason || 'Sign in to save & share');
+          this._showGate(reason || 'Sign in to save & share');
           window.RideInsights?.track('auth_gate_shown');
         }
         break;
@@ -56,22 +59,36 @@ Object.assign(App, {
         localStorage.removeItem('ride_last_user_id');
         this.updateUserUI();
         if (hadUser || prev === 'AUTHENTICATED') this._clearTripUI();
-        if (reason) UI.showToast(reason, 'error');
+        if (reason && !this._offlineReadOnly) UI.showToast(reason, 'error');
         if (!this.isSharedView && !UI.isLandingGateVisible()) {
-          UI.showAuthGate(reason || 'Auth error');
+          this._showGate(reason || 'Auth error');
         }
         break;
     }
+  },
+
+  /** The sign-in gate never covers the read-only offline copy. */
+  _showGate(text) {
+    if (this._offlineReadOnly) return;
+    UI.showAuthGate(text);
   },
 
   async checkAuth() {
     this._setAuthState('CHECKING');
     try {
       const user = await API.auth.getUser();
+      if (user && this._offlineReadOnly) {
+        // The connection is back while the read-only copy was showing: open everything properly.
+        window.location.reload();
+        return false;
+      }
       if (user) {
+        this._hideOfflineNotice?.();
+        this._dropOfflineCopyOfOtherUser?.(user.id);
         const lastUserId = localStorage.getItem('ride_last_user_id');
         if ((this.currentUser?.id && this.currentUser.id !== user.id) || (lastUserId && lastUserId !== user.id)) {
           this.endRideForTripSwitch?.();
+          this._clearOfflineCopy?.();
           this._clearTripUI();
           Storage.clearTrips();
           Storage.setTripOrder([]);
@@ -100,7 +117,7 @@ Object.assign(App, {
   },
 
   handleAuthExpired() {
-    if (this._authState !== 'AUTHENTICATED') return;
+    if (this._authState !== 'AUTHENTICATED' && !this._offlineReadOnly) return;
     this._setAuthState('UNAUTHENTICATED', 'Session expired. Please sign in again.');
   },
 
@@ -109,15 +126,58 @@ Object.assign(App, {
       this._onRideRecorderStatus?.({ state: 'sync-pending' });
       return;
     }
-    if (this._authState !== 'AUTHENTICATED') {
-      if (!this.isSharedView) UI.showAuthGate('Sign in to save & share');
+    const kind = detail?.kind;
+    if ((this.currentUser || this._offlineReadOnly) && (kind === 'network' || kind === 'server')) {
+      // A dropped connection is not a sign-out: keep the rider, the trip and the screen.
+      this._showOfflineNotice(this._offlineReadOnly ? 'copy' : kind);
       return;
     }
-    const kind = detail?.kind;
+    if (this._authState !== 'AUTHENTICATED') {
+      if (!this.isSharedView) this._showGate('Sign in to save & share');
+      return;
+    }
     const reason = kind === 'network'
       ? 'Signed out — connection lost.'
       : 'Signed out — server unavailable.';
     this._setAuthState('ERROR', reason);
+  },
+
+  /** Small bar while the connection is down; checks again when the phone says it is online and every 20 s. */
+  _showOfflineNotice(kind) {
+    let bar = document.getElementById('offlineBar');
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.id = 'offlineBar';
+      bar.setAttribute('role', 'status');
+      bar.setAttribute('aria-live', 'polite');
+      document.body.appendChild(bar);
+    }
+    bar.textContent = kind === 'copy'
+      ? 'Offline: showing your last opened trip, read-only. It opens fully when you are back online.'
+      : kind === 'network'
+        ? 'No connection. Your trip stays open; changes may not save until you are back online.'
+        : 'Ride is not answering right now. Your trip stays open; trying again soon.';
+    bar.classList.add('show');
+    if (this._offlineTimer) return;
+    const recheck = async () => {
+      try {
+        const user = await API.auth.getUser();
+        if (user && this._offlineReadOnly) window.location.reload();
+        else if (user) this._hideOfflineNotice();
+        else this.handleAuthExpired();
+      } catch (error) {
+        if (error?.status === 401) { this._hideOfflineNotice(); this.handleAuthExpired(); }
+      }
+    };
+    this._offlineOnline = () => recheck();
+    window.addEventListener('online', this._offlineOnline);
+    this._offlineTimer = setInterval(recheck, 20000);
+  },
+
+  _hideOfflineNotice() {
+    document.getElementById('offlineBar')?.classList.remove('show');
+    if (this._offlineTimer) { clearInterval(this._offlineTimer); this._offlineTimer = null; }
+    if (this._offlineOnline) { window.removeEventListener('online', this._offlineOnline); this._offlineOnline = null; }
   },
 
   handleAuthErrorFromUrl(code, description) {
@@ -153,7 +213,7 @@ Object.assign(App, {
       if (!landingSeen) {
         UI.showLandingGate();
       } else {
-        UI.showAuthGate('Sign in to save & share');
+        this._showGate('Sign in to save & share');
       }
       this.loginPromptShown = true;
     }
@@ -165,7 +225,7 @@ Object.assign(App, {
       if (this.currentUser) {
         this.showUserDropdown();
       } else {
-        UI.showAuthGate('Sign in to save & share');
+        this._showGate('Sign in to save & share');
       }
     });
   },
