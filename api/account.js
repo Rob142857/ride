@@ -3,7 +3,17 @@
  * User data management (purge all data)
  */
 
-import { jsonResponse } from './utils.js';
+import { jsonResponse, parseBody, clearSessionCookie } from './utils.js';
+
+// Rows that name the user, removed when the whole account is deleted. Order matters only for readability: none refers to another.
+const ACCOUNT_ROW_DELETES = [
+  'DELETE FROM api_token_audit WHERE user_id = ?',
+  'DELETE FROM api_tokens WHERE user_id = ?',
+  'DELETE FROM login_events WHERE user_id = ?',
+  'DELETE FROM share_views WHERE user_id = ?',
+  'DELETE FROM admin_notes WHERE user_id = ?',
+  'DELETE FROM auth_identities WHERE user_id = ?'
+];
 
 export const AccountHandler = {
   /**
@@ -12,6 +22,12 @@ export const AccountHandler = {
    */
   async deleteAllUserData(context) {
     const { env, user } = context;
+    // Only a body of exactly {"delete_account": true} also removes the account itself; anything else keeps the old behaviour (data only).
+    let deleteAccount = false;
+    try {
+      const body = await parseBody(context.request);
+      deleteAccount = body?.delete_account === true;
+    } catch (_) { deleteAccount = false; }
 
     // Collect attachment storage keys
     const attachments = await env.RIDE_TRIP_PLANNER_DB.prepare(
@@ -49,6 +65,29 @@ export const AccountHandler = {
     // Remove all trips (cascades to child tables via FK)
     await env.RIDE_TRIP_PLANNER_DB.prepare('DELETE FROM trips WHERE user_id = ?').bind(user.id).run();
 
-    return jsonResponse({ success: true, deleted_objects: attachments.results?.length || 0 });
+    const deletedObjects = attachments.results?.length || 0;
+    if (!deleteAccount) return jsonResponse({ success: true, deleted_objects: deletedObjects, account_deleted: false });
+
+    // Account deletion: sign-in sessions first (so nothing can act as this user any more), then every row that names the user.
+    try {
+      const registryKey = `sessions:${user.id}`;
+      const raw = await env.RIDE_TRIP_PLANNER_SESSIONS.get(registryKey, 'json');
+      if (Array.isArray(raw)) await Promise.all(raw.map(s => env.RIDE_TRIP_PLANNER_SESSIONS.delete(s.token)));
+      await env.RIDE_TRIP_PLANNER_SESSIONS.delete(registryKey);
+    } catch (error) {
+      console.error('Session cleanup failed during account deletion:', error?.name || typeof error);
+    }
+    for (const sql of ACCOUNT_ROW_DELETES) {
+      try {
+        await env.RIDE_TRIP_PLANNER_DB.prepare(sql).bind(user.id).run();
+      } catch (error) {
+        // A table that does not exist on this database must not stop the rest; the users row below is checked.
+        console.error('Account row delete skipped:', error?.message || error);
+      }
+    }
+    await env.RIDE_TRIP_PLANNER_DB.prepare('DELETE FROM users WHERE id = ?').bind(user.id).run();
+    const gone = await env.RIDE_TRIP_PLANNER_DB.prepare('SELECT id FROM users WHERE id = ?').bind(user.id).first();
+    if (gone) return jsonResponse({ success: false, error: 'Your data was removed but the account record could not be. Please email support.' }, 500);
+    return clearSessionCookie(jsonResponse({ success: true, deleted_objects: deletedObjects, account_deleted: true }));
   }
 };

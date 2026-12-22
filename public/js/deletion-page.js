@@ -4,6 +4,7 @@
   const status = document.getElementById('deleteStatus');
   const confirmInput = document.getElementById('deleteConfirm');
   let authedUser = null;
+  let freshLogin = false; // true only when the visitor has just come back from a fresh sign-in on this page
   const pendingReauthKey = 'ride_pending_purge_reauth';
 
   function setStatus(message, tone) {
@@ -57,10 +58,34 @@
     try { localStorage.removeItem(pendingReauthKey); } catch (_) {}
   }
 
+  async function deleteEverything() {
+    btn.disabled = true;
+    btn.textContent = 'Deleting...';
+    setStatus('Deleting your data. Please keep this page open.', '');
+    try {
+      const result = await API.request('/user/purge', { method: 'POST', body: { delete_account: true } });
+      if (!result || result.success !== true || result.account_deleted !== true) throw new Error('not deleted');
+      freshLogin = false;
+      authedUser = null;
+      try { localStorage.removeItem('ride_offline_copy_v1'); localStorage.removeItem('ride_last_user_id'); } catch (_) {}
+      btn.textContent = 'Deleted';
+      setStatus('Done. Your trips, notes, attachments, saved places, fuel and check-in records, trackers, access tokens, sign-in records and your Ride account have been deleted, and you are signed out. This cannot be undone.', 'success');
+    } catch (err) {
+      btn.textContent = 'Delete my Ride data';
+      btn.disabled = !typedDeleteOk();
+      setStatus('Deletion did not finish. Nothing more was changed on this page. Please try again, or email support@incitat.io.', 'error');
+    }
+  }
+
   if (btn) {
     btn.addEventListener('click', async () => {
       if (!typedDeleteOk()) {
         setStatus('Type DELETE to confirm.', 'error');
+        return;
+      }
+
+      if (freshLogin && authedUser) {
+        await deleteEverything();
         return;
       }
 
@@ -106,7 +131,8 @@
     if (pending) {
       clearPendingReauth();
       if (authedUser) {
-        setStatus('Authenticated. Click delete again to finish.', 'success');
+        freshLogin = true;
+        setStatus('Signed in again. Type DELETE and click the button once more to delete everything. This cannot be undone.', 'success');
         btn.textContent = 'Delete my Ride data';
         btn.disabled = !typedDeleteOk();
       } else {
