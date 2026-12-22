@@ -21,7 +21,7 @@ function haversineMetres(a, b) {
   return 2 * 6371000 * Math.asin(Math.min(1, Math.sqrt(h)));
 }
 
-/** Validate one call's points. Returns { points: [{ lat, lng, ms }] } or { error: Response }. */
+/** Validate one call's points. Returns { points: [{ lat, lng, ms, kmh? }] } or { error: Response }. */
 function parseTrackPoints(raw, now) {
   if (!Array.isArray(raw) || !raw.length) return { error: coded('invalid_points', 400, 'points must be a non-empty array') };
   if (raw.length > TRACK_POINTS_PER_CALL) return { error: coded('too_many_points', 413, `At most ${TRACK_POINTS_PER_CALL} points per call`) };
@@ -30,18 +30,19 @@ function parseTrackPoints(raw, now) {
   for (let index = 0; index < raw.length; index++) {
     const point = raw[index];
     const bad = message => ({ error: coded('invalid_point', 400, message, { index }) });
-    if (!point || typeof point !== 'object' || Array.isArray(point)) return bad('Each point must be an object { t, lat, lng }');
-    const { t, lat, lng } = point;
+    if (!point || typeof point !== 'object' || Array.isArray(point)) return bad('Each point must be an object { t, lat, lng, kmh? }');
+    const { t, lat, lng, kmh } = point;
     if (typeof lat !== 'number' || !Number.isFinite(lat) || lat < -90 || lat > 90 ||
         typeof lng !== 'number' || !Number.isFinite(lng) || lng < -180 || lng > 180) return bad('lat and lng must be valid numbers');
     if (typeof t !== 'string' || !ISO_WITH_ZONE.test(t)) return bad('t must be an ISO 8601 time with Z or an offset');
+    if (kmh !== undefined && (typeof kmh !== 'number' || !Number.isFinite(kmh) || kmh < 0 || kmh > 250)) return bad('kmh must be a number from 0 to 250');
     const ms = Date.parse(t);
     if (!Number.isFinite(ms)) return bad('t is not a valid time');
     if (ms > now + MAX_AHEAD_MS) return bad('t is more than 5 minutes in the future');
     if (ms < now - MAX_AGE_MS) return bad('t is more than 30 days old');
     if (ms < previous) return bad('points must be in time order');
     previous = ms;
-    points.push({ lat, lng, ms });
+    points.push(typeof kmh === 'number' ? { lat, lng, ms, kmh } : { lat, lng, ms });
   }
   return { points };
 }
@@ -129,7 +130,7 @@ async function checkTrackCaps(env, user, tripId, tokenId, adding) {
  */
 async function insertSegment(env, user, tripId, tokenId, expectedMark, expectedSegments, kept) {
   const id = generateId();
-  const track = kept.map(p => ({ lat: p.lat, lng: p.lng, t: new Date(p.ms).toISOString() }));
+  const track = kept.map(p => ({ lat: p.lat, lng: p.lng, t: new Date(p.ms).toISOString(), ...(p.kmh === undefined ? {} : { kmh: p.kmh }) }));
   let metres = 0;
   for (let i = 1; i < kept.length; i++) metres += haversineMetres(kept[i - 1], kept[i]);
   const first = kept[0].ms;

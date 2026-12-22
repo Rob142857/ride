@@ -107,7 +107,16 @@ function apiAnswer(route, { signedIn, apiCalls, state }) {
     return json(200, { trip: state.trip });
   }
   if (path.endsWith('/alternatives')) return json(200, { ok: true });
-  if (path.endsWith('/ride-logs')) return json(200, { logs: [], next_offset: null });
+  if (path.endsWith('/ride-logs')) return json(200, { logs: state.rideLogs || [], next_offset: null });
+  if (path === `/trips/${TRIP_ID}/journal` && method === 'POST') {
+    const body = request.postDataJSON();
+    state.journalPosts.push(body);
+    return json(201, { entry: { id: `j-new-${state.journalPosts.length}`, ...body, created_at: FIXED_NOW.toISOString() } });
+  }
+  if (path.startsWith(`/trips/${TRIP_ID}/journal/`) && method === 'PUT') {
+    const body = request.postDataJSON();
+    return json(200, { entry: { id: path.split('/').pop(), ...body, created_at: FIXED_NOW.toISOString() } });
+  }
   if (path.endsWith('/fuel-status')) return json(200, { range: { known: false }, latest_fill: null });
   if (path.endsWith('/fuel-fills')) return json(200, { fills: [] });
   if (path.endsWith('/last-location')) return json(200, { last_location: null });
@@ -148,7 +157,7 @@ export const test = base.extend({
   blockedHosts: async ({}, use) => { await use([]); },
   apiCalls: async ({}, use) => { await use([]); },
   // Server-side copy of the invented trip; set failSaves to an HTTP status to refuse PUTs.
-  apiState: async ({}, use) => { await use({ trip: structuredClone(TRIP), failSaves: 0 }); },
+  apiState: async ({}, use) => { await use({ trip: structuredClone(TRIP), failSaves: 0, rideLogs: [], journalPosts: [] }); },
   consoleErrors: [async ({ page, signedIn, blockedHosts, apiCalls, apiState, browserName }, use) => {
     const errors = [];
     page.on('console', msg => {

@@ -351,6 +351,7 @@ Object.assign(UI, {
 
   renderJournal(entries) {
     const container = document.getElementById('journalList');
+    if (window.MapManager?.map) window.RideTrackDay?.drawNotes(window.MapManager.map, entries);
     
     if (entries.length === 0) {
       container.innerHTML = `

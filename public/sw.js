@@ -52,6 +52,7 @@ const STATIC_ASSETS = [
   '/js/devices-ui.js',
   '/js/basemaps.js',
   '/js/map.js',
+  '/js/track-day.js',
   '/js/map-ride.js',
   '/js/ui.js',
   '/js/share.js',

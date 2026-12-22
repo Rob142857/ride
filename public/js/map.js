@@ -626,6 +626,7 @@ const MapManager = {
   drawRideLogs(logs, opts = {}) {
     this.clearRideLogs();
     if (!Array.isArray(logs) || !logs.length) return;
+    if (opts.trackOnly && window.RideTrackDay?.draw(this.map, logs, opts)) return;
     logs.forEach(log => {
       const pts = Array.isArray(log.track) ? log.track : [];
       if (pts.length < 2) return;
@@ -671,6 +672,7 @@ const MapManager = {
   clearRideLogs() {
     (this._rideLogLayers || []).forEach(l => { try { this.map.removeLayer(l); } catch (_) {} });
     this._rideLogLayers = [];
+    window.RideTrackDay?.clear(this.map);
   }
 };
 

@@ -537,6 +537,9 @@ const UI = {
       if (modalId === 'noteModal') {
         const attachmentList = document.getElementById('noteAttachmentList');
         if (attachmentList) attachmentList.innerHTML = '<div class="microcopy">No attachments yet.</div>';
+        // form.reset() leaves hidden fields alone: without this, the next new note overwrote the last edited one.
+        document.getElementById('noteEntryId').value = '';
+        if (App) App._pendingNoteLocation = null;
         // Drop any deferred ride-mode waypoint if the note was dismissed unsaved.
         if (App && App._pendingRideNoteWaypoint) App._pendingRideNoteWaypoint = null;
       }
@@ -614,7 +617,7 @@ const UI = {
 
     const result = entryId
       ? await App.updateJournalEntry(entryId, { title, content, isPrivate, tags })
-      : await App.addJournalEntry({ title, content, isPrivate, tags });
+      : await App.addJournalEntry({ title, content, isPrivate, tags, location: App._pendingNoteLocation });
 
     if (result) {
       // If a ride-mode waypoint creation was deferred until note save,
