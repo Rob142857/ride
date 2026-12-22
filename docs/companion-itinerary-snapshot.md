@@ -6,7 +6,7 @@ Ride exposes a read-only endpoint for an authenticated trip owner to load the fu
 GET /api/trips/{tripId}/companion-itinerary
 ```
 
-The handler checks the Ride session and verifies that the signed-in user owns `{tripId}` before reading R2. It reads only `private-itineraries/{tripId}/trip-companion-itinerary.json` from `RIDE_TRIP_PLANNER_ATTACHMENTS`. It does not fall back to public trip sharing and has no HTTP write operation. The publisher writes snapshots directly to R2.
+The handler checks the Ride session and verifies that the signed-in user owns `{tripId}` before reading R2. It reads only `private-itineraries/{tripId}/trip-companion-itinerary.json` from `RIDE_TRIP_PLANNER_ATTACHMENTS`. It does not fall back to public trip sharing and has no HTTP write operation. The publisher writes snapshots directly to R2. Deleting the account removes everything under `private-itineraries/{tripId}/` for the trips it owns at that moment; deleting a single trip leaves those files in place.
 
 The object is a JSON wrapper with this contract:
 

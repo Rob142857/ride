@@ -104,6 +104,23 @@ export async function parseBody(request) {
   }
 }
 
+/** R2 deletes at most this many files in one call. */
+const R2_DELETE_CHUNK = 1000;
+
+/** Delete files from R2. Returns how many could not be deleted (0 = all gone). Deleting a missing file is not a failure. */
+export async function deleteStoredFiles(env, keys) {
+  let left = 0;
+  for (let i = 0; i < keys.length; i += R2_DELETE_CHUNK) {
+    const chunk = keys.slice(i, i + R2_DELETE_CHUNK);
+    try {
+      await env.RIDE_TRIP_PLANNER_ATTACHMENTS.delete(chunk);
+    } catch {
+      left += chunk.length;
+    }
+  }
+  return left;
+}
+
 /** True when an Authorization header carries a Ride personal access token. */
 export function isPersonalAccessToken(authHeader) {
   return /^bearer\s+ride_pat_/i.test(authHeader || '') && /\sride_pat_/.test(authHeader);
@@ -185,8 +202,8 @@ export async function requireAuth(context) {
     
     // Attach user to context
     context.user = sessionData.user;
-    // When this sign-in happened (sessions have a fixed life that never slides), for routes that need a recent one.
-    context.sessionCreatedAt = sessionData.expiresAt ? sessionData.expiresAt - SESSION_TTL_SECONDS * 1000 : null;
+    // When this sign-in happened, for routes that need a recent one. Sessions from before 22 Dec 2026 do not have it.
+    context.sessionCreatedAt = sessionData.createdAt;
 
     // Check if user is banned or suspended
     try {
@@ -278,10 +295,12 @@ const SESSION_TTL_SECONDS = 30 * 24 * 60 * 60; // 30 days
 export async function createSession(env, user) {
   // 256-bit CSPRNG session token
   const token = Array.from(crypto.getRandomValues(new Uint8Array(32)), b => b.toString(16).padStart(2, '0')).join('');
-  const expiresAt = Date.now() + (SESSION_TTL_SECONDS * 1000);
+  const createdAt = Date.now();
+  const expiresAt = createdAt + (SESSION_TTL_SECONDS * 1000);
   
   await env.RIDE_TRIP_PLANNER_SESSIONS.put(token, JSON.stringify({
     user,
+    createdAt,
     expiresAt
   }), {
     expirationTtl: SESSION_TTL_SECONDS

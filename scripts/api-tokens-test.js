@@ -73,7 +73,7 @@ function buildDatabase() {
 }
 
 const sessions = {
-  'a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1': { user: { id: 'owner' }, expiresAt: Date.now() + 600000 },
+  'a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1': { user: { id: 'owner' }, createdAt: Date.now(), expiresAt: Date.now() + 600000 },
   'b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2': { user: { id: 'other' }, expiresAt: Date.now() + 600000 },
   'c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3': { user: { id: 'blocked' }, expiresAt: Date.now() + 600000 }
 };
@@ -85,7 +85,7 @@ const sessions = {
   const env = {
     RIDE_TRIP_PLANNER_DB: d1(db),
     RIDE_TRIP_PLANNER_SESSIONS: { async get(token) { return sessions[token] || null; }, async delete() {} },
-    RIDE_TRIP_PLANNER_ATTACHMENTS: { async delete() {}, async get() { return null; } }
+    RIDE_TRIP_PLANNER_ATTACHMENTS: { async delete() {}, async list() { return { objects: [], truncated: false }; }, async get() { return null; } }
   };
   const ctx = { waitUntil() {} };
   async function call(method, pathName, { token, cookie, body, origin, headers: extra = {} } = {}) {
@@ -506,14 +506,14 @@ const sessions = {
   assert.equal(cFill.status, 201);
   assert.equal((await call('POST', '/api/companion/trips/other-trip/fuel-fills', { ...ownerSession, origin: COMPANION, body: { price_per_litre: 3 } })).status, 404);
 
-  // --- Delete via token is audited; purge removes fills/check-ins and revokes tokens ---
+  // --- Delete via token is audited; deleting the account removes fills, check-ins and tokens ---
   assert.equal((await call('DELETE', `${fillPath}/${fillId}`, { token: fuelToken })).status, 200);
   assert.equal(count("SELECT COUNT(*) AS n FROM api_token_audit WHERE method = 'DELETE' AND status = 200 AND route LIKE '%/fuel-fills/%'"), 1);
-  assert.equal((await call('POST', '/api/user/purge', ownerSession)).status, 200);
+  assert.equal((await call('POST', '/api/user/purge', { ...ownerSession, body: { delete_account: true } })).status, 200);
   assert.equal(count("SELECT COUNT(*) AS n FROM fuel_fills WHERE user_id = 'owner'"), 0);
   assert.equal(count("SELECT COUNT(*) AS n FROM checkins WHERE user_id = 'owner'"), 0);
-  assert.equal(count("SELECT COUNT(*) AS n FROM api_tokens WHERE user_id = 'owner' AND revoked_at IS NULL"), 0);
-  assert.equal((await call('GET', '/api/trips', { token: allToken })).status, 401, 'purged account tokens stop working');
+  assert.equal(count("SELECT COUNT(*) AS n FROM api_tokens WHERE user_id = 'owner'"), 0);
+  assert.equal((await call('GET', '/api/trips', { token: allToken })).status, 401, 'deleted account tokens stop working');
   assert.equal((await call('GET', '/api/trips', { token: otherToken })).status, 200, 'other users are unaffected');
 
   // --- Front end: pure helpers and API client paths (no DOM needed) ---

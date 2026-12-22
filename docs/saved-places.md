@@ -27,7 +27,7 @@ npx wrangler d1 execute ride-db --remote --file=api/migrations/2026-10-17_saved_
 | GET | `/api/saved-places/export` | `{ kind: "ride-saved-places", schemaVersion: 1, exportedAt, places }` |
 | POST | `/api/saved-places/import` | Same shape (or `{ places }`). Ids the caller owns are updated; anything else is created with a new id. The whole file is validated before any write. |
 
-No session returns 401, a blocked account 403, and another user's place 404 (indistinguishable from a missing one). Account purge (`POST /api/user/purge`) also deletes the caller's saved places.
+No session returns 401, a blocked account 403, and another user's place 404 (indistinguishable from a missing one). Deleting the account (`POST /api/user/purge` with `{ "delete_account": true }`, sign-in under 10 minutes old) also deletes the caller's saved places.
 
 ## Checks
 

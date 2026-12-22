@@ -64,7 +64,7 @@ function buildDatabase({ withDevices = true } = {}) {
 }
 
 const sessions = {
-  'a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1': { user: { id: 'owner' }, expiresAt: Date.now() + 600000 },
+  'a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1': { user: { id: 'owner' }, createdAt: Date.now(), expiresAt: Date.now() + 600000 },
   'b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2': { user: { id: 'other' }, expiresAt: Date.now() + 600000 }
 };
 
@@ -76,7 +76,7 @@ const sessions = {
   const env = {
     RIDE_TRIP_PLANNER_DB: d1(db),
     RIDE_TRIP_PLANNER_SESSIONS: { async get(token) { return sessions[token] || null; }, async delete() {} },
-    RIDE_TRIP_PLANNER_ATTACHMENTS: { async delete() {}, async get() { return null; } }
+    RIDE_TRIP_PLANNER_ATTACHMENTS: { async delete() {}, async list() { return { objects: [], truncated: false }; }, async get() { return null; } }
   };
   const ctx = { waitUntil() {} };
   async function call(method, pathName, { token, cookie, body, rawBody, origin, headers: extra = {} } = {}) {
@@ -394,35 +394,26 @@ const sessions = {
   loc = await lastKnownLocation(env, 'owner', 'owner-trip');
   assert.equal(loc.last_location.source, 'checkin', 'revoked device no longer counts');
 
-  // --- Purge removes devices and fixes ---
-  assert.equal((await call('POST', '/api/user/purge', owner)).status, 200);
+  // --- Deleting the account removes devices and fixes ---
+  assert.equal((await call('POST', '/api/user/purge', { ...owner, body: { delete_account: true } })).status, 200);
   assert.equal(count("SELECT COUNT(*) AS n FROM devices WHERE user_id = 'owner'"), 0);
   assert.equal(count('SELECT COUNT(*) AS n FROM device_fixes'), 0);
   assert.equal((await call('POST', fixesPath, { token: rateSecret, body: { fixes: [good()] } })).status, 401);
 
-  // --- Purge still completes on a database without the devices tables ---
+  // --- Deleting the account still completes on a database without the devices tables ---
   {
     const bareDb = buildDatabase({ withDevices: false });
     const bareEnv = { ...env, RIDE_TRIP_PLANNER_DB: d1(bareDb) };
-    const logged = [];
-    const realError = console.error;
-    console.error = (...args) => logged.push(args.map(String).join(' '));
-    let purged;
-    try {
-      purged = await worker.fetch(new Request('https://ride.incitat.io/api/user/purge', { method: 'POST', headers: { Cookie: 'ride_session=a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1' } }), bareEnv, ctx);
-    } finally {
-      console.error = realError;
-    }
-    assert.equal(purged.status, 200, 'purge does not 500 without the devices tables');
-    assert.equal(bareDb.prepare("SELECT COUNT(*) AS n FROM trips WHERE user_id = 'owner'").get().n, 0, 'the rest of the purge ran');
-    assert.ok(logged.some(line => line.includes('Device purge failed')), 'the skipped device purge is logged');
+    const purged = await worker.fetch(new Request('https://ride.incitat.io/api/user/purge', { method: 'POST', headers: { Cookie: 'ride_session=a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1' }, body: JSON.stringify({ delete_account: true }) }), bareEnv, ctx);
+    assert.equal(purged.status, 200, 'deletion works without the devices tables');
+    assert.equal(bareDb.prepare("SELECT COUNT(*) AS n FROM trips WHERE user_id = 'owner'").get().n, 0, 'the rest was deleted');
   }
-  // Purge also removes the caller's speedo calibrations (and only theirs).
+  // It also removes the caller's speedo calibrations (and only theirs).
   {
     const calDb = buildDatabase();
     calDb.exec(`INSERT INTO speedo_calibrations (id, user_id, bike_name, speedo_kmh, gps_kmh, samples) VALUES ('cal1', 'owner', 'Test bike', 100, 94, 10), ('cal2', 'other', 'Other bike', 100, 95, 10)`);
     const calEnv = { ...env, RIDE_TRIP_PLANNER_DB: d1(calDb) };
-    const purged = await worker.fetch(new Request('https://ride.incitat.io/api/user/purge', { method: 'POST', headers: { Cookie: 'ride_session=a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1' } }), calEnv, ctx);
+    const purged = await worker.fetch(new Request('https://ride.incitat.io/api/user/purge', { method: 'POST', headers: { Cookie: 'ride_session=a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1' }, body: JSON.stringify({ delete_account: true }) }), calEnv, ctx);
     assert.equal(purged.status, 200);
     assert.deepEqual(calDb.prepare('SELECT id FROM speedo_calibrations').all().map(r => r.id), ['cal2']);
   }

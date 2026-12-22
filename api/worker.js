@@ -176,7 +176,7 @@ router.put('/api/attachments/:id', requireAuth, AttachmentsHandler.updateAttachm
 router.delete('/api/attachments/:id', requireAuth, AttachmentsHandler.deleteAttachment);
 
 // Account/data routes
-router.post('/api/user/purge', requireAuth, AccountHandler.deleteAllUserData);
+router.post('/api/user/purge', requireAuth, AccountHandler.deleteAccount);
 
 // Share routes 
 router.post('/api/trips/:id/share', requireAuth, ShareHandler.generateShareLink);

@@ -3,7 +3,7 @@
  * Core CRUD operations for trips (trip-level only)
  */
 
-import { jsonResponse, errorResponse, generateId, generateShortCodeForId, parseBody } from './utils.js';
+import { jsonResponse, errorResponse, generateId, generateShortCodeForId, parseBody, deleteStoredFiles } from './utils.js';
 import { safeJsonParse, orderWaypointsWithTripSettings, parseIfMatchVersion, conflictResponse, preconditionRequiredResponse } from './handler-utils.js';
 import { serializeOwnedJourney, serializeTrip } from './journey.js';
 import { expandCoordinates, encodeRoute, assertRowSize } from './route-codec.js';
@@ -419,14 +419,17 @@ export const TripsHandler = {
   async deleteTrip(context) {
     const { env, user, params } = context;
 
-    // Collect the trip's file keys first: the rows that name them go with the trip. Best effort, like the account purge.
-    let fileKeys = [];
+    // List the trip's files first: the rows that name them go with the trip.
+    let fileKeys;
     try {
       const files = await env.RIDE_TRIP_PLANNER_DB.prepare(
         'SELECT a.storage_key FROM attachments a JOIN trips t ON a.trip_id = t.id WHERE t.id = ? AND t.user_id = ?'
       ).bind(params.id, user.id).all();
-      fileKeys = (files.results || []).map(row => row.storage_key).filter(Boolean);
-    } catch (error) { console.error('Trip file list failed', error?.name || typeof error); }
+      fileKeys = files.results.map(row => row.storage_key);
+    } catch (error) {
+      console.error('Trip not deleted: its files could not be listed', error?.name || typeof error);
+      return errorResponse('The trip could not be deleted. Nothing was changed. Please try again.', 503);
+    }
 
     const result = await env.RIDE_TRIP_PLANNER_DB.prepare(
       'DELETE FROM trips WHERE id = ? AND user_id = ?'
@@ -436,9 +439,10 @@ export const TripsHandler = {
       return errorResponse('Trip not found', 404);
     }
 
-    for (const key of fileKeys) {
-      try { await env.RIDE_TRIP_PLANNER_ATTACHMENTS.delete(key); } catch (error) { console.error('Trip file delete failed', error?.name || typeof error); }
-    }
+    // The plan files under private-itineraries/<trip id>/ stay on purpose: they are the published plan and its history,
+    // and removing them is a separate decision. Deleting the whole account does remove them.
+    const filesLeft = await deleteStoredFiles(env, fileKeys);
+    if (filesLeft) console.error(`Trip deleted, but ${filesLeft} of its files could not be deleted`);
 
     return jsonResponse({ success: true });
   },

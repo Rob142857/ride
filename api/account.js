@@ -1,139 +1,134 @@
 /**
  * Account API Handler
- * User data management (purge all data, or delete the whole account)
+ * Deletes a whole Ride account. There is no "data only" mode.
  */
 
-import { jsonResponse, parseBody, clearSessionCookie, readSessionCookie } from './utils.js';
+import { jsonResponse, parseBody, clearSessionCookie, readSessionCookie, deleteStoredFiles, SESSION_TOKEN_PATTERN } from './utils.js';
 
-// A whole-account deletion needs a sign-in no older than this. The page makes the visitor sign in again first;
-// the server checks it too, because a stolen or forgotten 30-day session must not be able to erase an account.
+// Deleting an account needs a sign-in no older than this. The page makes the visitor sign in again first; the server
+// checks it too, because a stolen or forgotten 30-day session must not be able to erase an account.
 const REAUTH_MAX_MS = 10 * 60 * 1000;
-const R2_DELETE_CHUNK = 1000;
+const CLOCK_SKEW_MS = 60 * 1000;
+const PLAN_FILES_PREFIX = 'private-itineraries/';
+
+// Every table with rows of its own for a user, in the order they are deleted. ?1 is the user id. A table this database
+// does not have is skipped. Everything else (waypoints, journal, photos, routes...) goes with its trip or its tracker.
+const USER_ROWS = [
+  // Request counters are named after a token or tracker, so they must go before the rows that list those ids.
+  ['api_token_rate', `DELETE FROM api_token_rate WHERE token_id IN (
+    SELECT id FROM api_tokens WHERE user_id = ?1 UNION ALL SELECT id || ':write' FROM api_tokens WHERE user_id = ?1)`, 'api_tokens'],
+  ['api_token_rate', "DELETE FROM api_token_rate WHERE token_id IN (SELECT 'dev:' || id FROM devices WHERE user_id = ?1)", 'devices'],
+  ['device_fixes', 'DELETE FROM device_fixes WHERE device_id IN (SELECT id FROM devices WHERE user_id = ?1)', 'devices'],
+  ['speedo_calibrations', 'DELETE FROM speedo_calibrations WHERE user_id = ?1'],
+  ['devices', 'DELETE FROM devices WHERE user_id = ?1'],
+  ['saved_places', 'DELETE FROM saved_places WHERE user_id = ?1'],
+  ['fuel_fills', 'DELETE FROM fuel_fills WHERE user_id = ?1'],
+  ['checkins', 'DELETE FROM checkins WHERE user_id = ?1'],
+  ['api_token_audit', 'DELETE FROM api_token_audit WHERE user_id = ?1'],
+  ['api_tokens', 'DELETE FROM api_tokens WHERE user_id = ?1'],
+  ['login_events', 'DELETE FROM login_events WHERE user_id = ?1'],
+  ['share_views', 'DELETE FROM share_views WHERE viewer_user_id = ?1'],
+  ['admin_notes', 'DELETE FROM admin_notes WHERE user_id = ?1'],
+  ['auth_identities', 'DELETE FROM auth_identities WHERE user_id = ?1'],
+  ['trips', 'DELETE FROM trips WHERE user_id = ?1'],
+  ['users', 'DELETE FROM users WHERE id = ?1']
+];
+
+const failed = (status, error, message) => jsonResponse({ success: false, error, message }, status);
+
+/** True only for a real sign-in time in the last 10 minutes. Sessions made before createdAt was stored have none. */
+function isFreshSignIn(createdAt) {
+  if (!Number.isFinite(createdAt)) return false;
+  const age = Date.now() - createdAt;
+  return age <= REAUTH_MAX_MS && age >= -CLOCK_SKEW_MS;
+}
+
+/**
+ * Trip plan files (published plan and its revisions) have no database row, so they are found by name:
+ * private-itineraries/<trip id>/... The whole folder is read once and matched on the exact trip id. One listing per
+ * trip would use up the Worker's request limit on an account with many trips; plan files are few.
+ */
+async function listPlanFiles(bucket, tripIds) {
+  const keys = [];
+  if (!tripIds.size) return keys;
+  let cursor;
+  do {
+    const page = await bucket.list({ prefix: PLAN_FILES_PREFIX, cursor });
+    for (const { key } of page.objects) if (tripIds.has(key.split('/')[1])) keys.push(key);
+    cursor = page.truncated ? page.cursor : undefined;
+  } while (cursor);
+  return keys;
+}
+
+/** Everything that must be known before anything is deleted: the file names and the delete statements. */
+async function prepareDeletion(env, userId) {
+  const db = env.RIDE_TRIP_PLANNER_DB;
+  const photos = await db.prepare(
+    'SELECT a.storage_key FROM attachments a JOIN trips t ON a.trip_id = t.id WHERE t.user_id = ?'
+  ).bind(userId).all();
+  const trips = await db.prepare('SELECT id FROM trips WHERE user_id = ?').bind(userId).all();
+  const planFiles = await listPlanFiles(env.RIDE_TRIP_PLANNER_ATTACHMENTS, new Set(trips.results.map(row => row.id)));
+
+  const tables = await db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all();
+  const present = new Set(tables.results.map(row => row.name));
+  return {
+    fileKeys: [...photos.results.map(row => row.storage_key), ...planFiles],
+    statements: USER_ROWS
+      .filter(([table, , alsoNeeds = table]) => present.has(table) && present.has(alsoNeeds))
+      .map(([, sql]) => db.prepare(sql).bind(userId))
+  };
+}
 
 export const AccountHandler = {
   /**
-   * POST /api/user/purge
-   * Default (no body): delete all user-owned trips and related data, revoke tokens, keep the account (old behaviour).
-   * Body exactly containing "delete_account": true: also delete the account, its identities, logs and sessions.
+   * POST /api/user/purge with the JSON body { "delete_account": true }. Anything else is refused and changes nothing.
+   * Order: look everything up, delete the files, delete all rows in one batch (all or none), then the sessions.
+   * If the files or the rows fail, the account still exists and the same request can be sent again.
    */
-  async deleteAllUserData(context) {
-    const { env, user } = context;
-    let deleteAccount;
-    try {
-      const body = await parseBody(context.request);
-      deleteAccount = body?.delete_account === true;
-    } catch (_) { deleteAccount = false; }
-    if (deleteAccount) return deleteWholeAccount(context);
+  async deleteAccount(context) {
+    const { env, user, request } = context;
 
-    // Collect attachment storage keys
-    const attachments = await env.RIDE_TRIP_PLANNER_DB.prepare(
-      'SELECT a.storage_key FROM attachments a JOIN trips t ON a.trip_id = t.id WHERE t.user_id = ?'
-    ).bind(user.id).all();
-
-    // Best-effort R2 cleanup
-    for (const row of attachments.results || []) {
-      try {
-        await env.RIDE_TRIP_PLANNER_ATTACHMENTS.delete(row.storage_key);
-      } catch (err) {
-        console.error('R2 delete failed', row.storage_key, err);
-      }
+    const body = await parseBody(request);
+    if (body?.delete_account !== true) {
+      return failed(400, 'confirmation_required', 'Nothing was deleted. The request must say "delete_account": true.');
+    }
+    if (!isFreshSignIn(context.sessionCreatedAt)) {
+      return failed(403, 'reauth_required', 'Please sign in again, then delete your account.');
     }
 
-    // Remove the user's private saved places (not tied to any trip)
-    await env.RIDE_TRIP_PLANNER_DB.prepare('DELETE FROM saved_places WHERE user_id = ?').bind(user.id).run();
-
-    // Remove fuel fill-ups and check-ins (they also cascade with trips) and
-    // revoke every personal access token, so no script keeps access.
-    await env.RIDE_TRIP_PLANNER_DB.prepare('DELETE FROM fuel_fills WHERE user_id = ?').bind(user.id).run();
-    await env.RIDE_TRIP_PLANNER_DB.prepare('DELETE FROM checkins WHERE user_id = ?').bind(user.id).run();
-    await env.RIDE_TRIP_PLANNER_DB.prepare('UPDATE api_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL').bind(new Date().toISOString(), user.id).run();
-    // Remove trackers, their fixes and speedo calibrations, so no device keeps
-    // posting for this account. A database without the devices tables
-    // (migration 2026-11-08 not applied yet) must not stop the rest of the purge.
+    let plan;
     try {
-      await env.RIDE_TRIP_PLANNER_DB.prepare('DELETE FROM device_fixes WHERE device_id IN (SELECT id FROM devices WHERE user_id = ?)').bind(user.id).run();
-      await env.RIDE_TRIP_PLANNER_DB.prepare('DELETE FROM speedo_calibrations WHERE user_id = ?').bind(user.id).run();
-      await env.RIDE_TRIP_PLANNER_DB.prepare('DELETE FROM devices WHERE user_id = ?').bind(user.id).run();
+      plan = await prepareDeletion(env, user.id);
     } catch (error) {
-      console.error('Device purge failed (purge continues without the devices tables):', error?.message || error);
+      console.error('Account deletion stopped before anything was deleted: lookup failed', error?.name || typeof error);
+      return failed(503, 'not_deleted', 'Your account could not be deleted. Nothing was changed. Please try again.');
     }
 
-    // Remove all trips (cascades to child tables via FK)
-    await env.RIDE_TRIP_PLANNER_DB.prepare('DELETE FROM trips WHERE user_id = ?').bind(user.id).run();
+    const filesLeft = await deleteStoredFiles(env, plan.fileKeys);
+    if (filesLeft) {
+      console.error(`Account deletion stopped: ${filesLeft} of ${plan.fileKeys.length} files could not be deleted, the account was not deleted`);
+      return failed(503, 'files_not_deleted', 'Some of your files could not be deleted, so your account was not deleted. Please try again.');
+    }
 
-    return jsonResponse({ success: true, deleted_objects: attachments.results?.length || 0, account_deleted: false });
+    try {
+      await env.RIDE_TRIP_PLANNER_DB.batch(plan.statements);
+    } catch (error) {
+      console.error('Account deletion failed: the files were deleted but the account was not:', error?.message || error);
+      return failed(500, 'account_not_deleted', 'Your photos and files were deleted, but your account was not. Please try again.');
+    }
+
+    // The sessions go last. If this fails, a leftover session is useless: requireAuth refuses one whose user is gone.
+    try {
+      const sessions = env.RIDE_TRIP_PLANNER_SESSIONS;
+      const registryKey = `sessions:${user.id}`;
+      const registered = await sessions.get(registryKey, 'json');
+      const tokens = new Set(Array.isArray(registered) ? registered.map(s => s.token) : []);
+      const current = readSessionCookie(request.headers.get('Cookie'));
+      if (SESSION_TOKEN_PATTERN.test(current)) tokens.add(current);
+      await Promise.all([...tokens, registryKey].map(key => sessions.delete(key)));
+    } catch (error) {
+      console.error('Session cleanup after account deletion failed:', error?.name || typeof error);
+    }
+    return clearSessionCookie(jsonResponse({ success: true, account_deleted: true }));
   }
 };
-
-/**
- * Whole-account deletion. Order: fresh sign-in check, then the files in R2 (any failure stops here, nothing else
- * touched, safe to retry), then ONE D1 batch (a transaction: all rows or none, the users row last), then sessions.
- * A session whose user row is gone is refused by requireAuth, so sessions can safely go last.
- */
-async function deleteWholeAccount(context) {
-  const { env, user, request } = context;
-  const db = env.RIDE_TRIP_PLANNER_DB;
-
-  const signedInAt = context.sessionCreatedAt;
-  if (!Number.isFinite(signedInAt) || Date.now() - signedInAt > REAUTH_MAX_MS) {
-    return jsonResponse({ success: false, error: 'reauth_required', message: 'Please sign in again, then delete your account.' }, 403);
-  }
-
-  // 1. Files. Collect every key first; delete in chunks; stop before touching the database if any chunk fails.
-  const found = await db.prepare(
-    'SELECT a.storage_key FROM attachments a JOIN trips t ON a.trip_id = t.id WHERE t.user_id = ?'
-  ).bind(user.id).all();
-  const keys = (found.results || []).map(row => row.storage_key).filter(Boolean);
-  try {
-    for (let i = 0; i < keys.length; i += R2_DELETE_CHUNK) {
-      await env.RIDE_TRIP_PLANNER_ATTACHMENTS.delete(keys.slice(i, i + R2_DELETE_CHUNK));
-    }
-  } catch (error) {
-    console.error('Account deletion stopped: file delete failed', error?.name || typeof error);
-    return jsonResponse({ success: false, error: 'files_not_deleted', message: 'Your files could not be deleted. Nothing else was changed. Please try again.' }, 503);
-  }
-
-  // 2. Rows. Only tables that exist on this database (the devices tables came with a later migration).
-  const wanted = ['devices', 'device_fixes', 'speedo_calibrations', 'login_events', 'share_views', 'admin_notes', 'auth_identities', 'api_token_audit'];
-  const present = new Set((await db.prepare(
-    `SELECT name FROM sqlite_master WHERE type = 'table' AND name IN (${wanted.map(() => '?').join(',')})`
-  ).bind(...wanted).all()).results?.map(row => row.name));
-  const statements = [];
-  const del = (sql) => statements.push(db.prepare(sql).bind(user.id));
-  if (present.has('device_fixes') && present.has('devices')) del('DELETE FROM device_fixes WHERE device_id IN (SELECT id FROM devices WHERE user_id = ?)');
-  if (present.has('speedo_calibrations')) del('DELETE FROM speedo_calibrations WHERE user_id = ?');
-  if (present.has('devices')) del('DELETE FROM devices WHERE user_id = ?');
-  del('DELETE FROM saved_places WHERE user_id = ?');
-  del('DELETE FROM fuel_fills WHERE user_id = ?');
-  del('DELETE FROM checkins WHERE user_id = ?');
-  if (present.has('api_token_audit')) del('DELETE FROM api_token_audit WHERE user_id = ?');
-  del('DELETE FROM api_tokens WHERE user_id = ?');
-  if (present.has('login_events')) del('DELETE FROM login_events WHERE user_id = ?');
-  if (present.has('share_views')) del('DELETE FROM share_views WHERE viewer_user_id = ?');
-  if (present.has('admin_notes')) del('DELETE FROM admin_notes WHERE user_id = ?');
-  if (present.has('auth_identities')) del('DELETE FROM auth_identities WHERE user_id = ?');
-  del('DELETE FROM trips WHERE user_id = ?');
-  del('DELETE FROM users WHERE id = ?');
-  try {
-    await db.batch(statements);
-  } catch (error) {
-    console.error('Account deletion failed in the database batch (nothing was changed):', error?.message || error);
-    return jsonResponse({ success: false, error: 'not_deleted', message: 'Your account could not be deleted. Nothing was changed. Please try again, or email support.' }, 500);
-  }
-  const gone = await db.prepare('SELECT id FROM users WHERE id = ?').bind(user.id).first();
-  if (gone) return jsonResponse({ success: false, error: 'not_deleted', message: 'Your account could not be deleted. Please email support.' }, 500);
-
-  // 3. Sessions: the registered ones, and the one making this request.
-  try {
-    const registryKey = `sessions:${user.id}`;
-    const raw = await env.RIDE_TRIP_PLANNER_SESSIONS.get(registryKey, 'json');
-    if (Array.isArray(raw)) await Promise.all(raw.map(s => env.RIDE_TRIP_PLANNER_SESSIONS.delete(s.token)));
-    await env.RIDE_TRIP_PLANNER_SESSIONS.delete(registryKey);
-    const current = readSessionCookie(request.headers.get('Cookie'));
-    if (current && /^[0-9a-f]{64}$/.test(current)) await env.RIDE_TRIP_PLANNER_SESSIONS.delete(current);
-  } catch (error) {
-    // The account is gone, so any leftover session is refused anyway.
-    console.error('Session cleanup after account deletion failed:', error?.name || typeof error);
-  }
-  return clearSessionCookie(jsonResponse({ success: true, deleted_objects: keys.length, account_deleted: true }));
-}

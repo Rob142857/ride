@@ -132,7 +132,7 @@ R = read only, W = write, D = destructive, I = idempotent.
 | `get_my_account` | R | none |
 
 Not exposed over MCP (they stay in the app): creating trips or tokens, deleting trips, share links,
-deleting journal entries, attachments, places search (Google), places import/export and account purge.
+deleting journal entries, attachments, places search (Google), places import/export and account deletion.
 
 ### Concurrency: `expected_version`
 

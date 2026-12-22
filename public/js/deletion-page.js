@@ -9,6 +9,7 @@
   let authedUser = null;
   let freshLogin = false; // true only right after a fresh sign-in on this page
   let inFlight = false;
+  let finished = false; // the account is gone: the button and the text box stay off for good
   const pendingReauthKey = 'ride_pending_purge_reauth';
   const FRESH_MS = 10 * 60 * 1000;
 
@@ -22,7 +23,7 @@
   }
 
   function syncButtonState() {
-    btn.disabled = inFlight || !typedDeleteOk();
+    btn.disabled = finished || inFlight || !typedDeleteOk();
   }
 
   function setLoginLinks() {
@@ -57,28 +58,67 @@
     syncButtonState();
   }
 
-  function clearPendingReauth() {
-    try { localStorage.removeItem(pendingReauthKey); } catch (_) {}
+  // The browser may block either store, and then even naming it throws. So each one is tried on its own.
+  const stores = ['localStorage', 'sessionStorage'];
+
+  /** Remember across the sign-in that it was started here. False if this browser keeps nothing. */
+  function savePendingReauth() {
+    const now = String(Date.now());
+    return stores.some((name) => {
+      try {
+        window[name].setItem(pendingReauthKey, now);
+        return window[name].getItem(pendingReauthKey) === now;
+      } catch (_) { return false; }
+    });
   }
 
-  /** Remove everything Ride keeps in this browser (private places, trips, offline copy, unsent recordings). */
-  function clearBrowserData() {
+  /** Read and forget the note left by savePendingReauth. 0 if there is none. */
+  function takePendingReauth() {
+    let startedAt = 0;
+    stores.forEach((name) => {
+      try {
+        startedAt = Math.max(startedAt, Number(window[name].getItem(pendingReauthKey)) || 0);
+        window[name].removeItem(pendingReauthKey);
+      } catch (_) {}
+    });
+    return startedAt;
+  }
+
+  /** Remove everything Ride keeps in this browser (private places, trips, offline copy, unsent recordings, map tiles). */
+  async function clearBrowserData() {
+    stores.forEach((name) => {
+      try {
+        const store = window[name];
+        Object.keys(store).filter(k => /^(ride[:_-]|rme-insights-v1:ride:)/i.test(k)).forEach(k => store.removeItem(k));
+      } catch (_) {}
+    });
     try {
-      Object.keys(localStorage).filter(k => /^ride[_-]/i.test(k)).forEach(k => localStorage.removeItem(k));
-      Object.keys(sessionStorage).filter(k => /^ride[_-]/i.test(k)).forEach(k => sessionStorage.removeItem(k));
+      const names = await caches.keys();
+      await Promise.all(names.filter(n => n.startsWith('ride-')).map(n => caches.delete(n)));
     } catch (_) {}
   }
 
+  function resetButton() {
+    if (inFlight || finished) return;
+    btn.textContent = 'Delete my Ride account';
+    syncButtonState();
+  }
+
   async function startFreshLogin() {
+    // Without this note the page could not tell a fresh sign-in from an old one, and would ask again and again.
+    if (!savePendingReauth()) {
+      setStatus('This browser does not let Ride store anything, so the account cannot be deleted from here. Please email support@incitat.io from the address you use for Ride.', 'error');
+      return;
+    }
     // Sign out first so the next sign-in is really new. If that fails, stop: never treat an old session as fresh.
     setStatus('Signing you out so you can sign in again...', '');
     try {
       await API.auth.logout();
     } catch (_) {
+      takePendingReauth();
       setStatus('Could not sign you out. Please try again.', 'error');
       return;
     }
-    try { localStorage.setItem(pendingReauthKey, String(Date.now())); } catch (_) {}
     setStatus('Please sign in again to continue.', 'error');
     btn.textContent = 'Awaiting sign-in...';
     btn.disabled = true;
@@ -93,33 +133,31 @@
     try {
       const result = await API.request('/user/purge', { method: 'POST', body: { delete_account: true } });
       if (!result || result.success !== true || result.account_deleted !== true) throw new Error('not deleted');
-      freshLogin = false;
-      authedUser = null;
-      clearBrowserData();
-      btn.textContent = 'Deleted';
-      setStatus('Done. Your Ride account, trips, notes, photos, saved places, fuel and check-in records, trackers, access tokens and sign-in records have been deleted, and you are signed out. This cannot be undone.', 'success');
     } catch (err) {
       inFlight = false;
-      btn.textContent = 'Delete my Ride account';
-      if (err && err.status === 403) {
+      const reply = err.body || {};
+      if (reply.error === 'reauth_required') {
         freshLogin = false;
         setStatus('Your sign-in is too old. Please press the button again and sign in once more.', 'error');
-      } else if (err && err.status === 401) {
-        freshLogin = false;
-        setStatus('You are not signed in. Please press the button and sign in.', 'error');
       } else {
-        setStatus('Deletion may not have finished. Some data may already be deleted. Please sign in again and press the button once more, or email support@incitat.io.', 'error');
+        if (err.status === 401) freshLogin = false; // signed out: the next press starts a new sign-in
+        setStatus(reply.message || reply.error || 'There was no clear answer from Ride, so your account may or may not be deleted. Please reload this page and try again, or email support@incitat.io.', 'error');
       }
-      syncButtonState();
+      resetButton();
       return;
     }
+    finished = true;
     inFlight = false;
-    btn.disabled = true;
+    btn.textContent = 'Deleted';
+    syncButtonState();
+    confirmInput.disabled = true;
+    await clearBrowserData();
+    setStatus('Done. Your Ride account and everything listed under "What Gets Deleted" are gone, and you are signed out. This cannot be undone.', 'success');
   }
 
   if (btn) {
     btn.addEventListener('click', async () => {
-      if (inFlight) return;
+      if (inFlight || finished) return;
       if (!typedDeleteOk()) {
         setStatus('Type DELETE to confirm.', 'error');
         return;
@@ -139,7 +177,7 @@
   document.querySelectorAll('[data-close-login]').forEach((btnEl) => {
     btnEl.addEventListener('click', () => {
       closeLoginModal();
-      if (!inFlight) { btn.textContent = 'Delete my Ride account'; syncButtonState(); }
+      resetButton();
     });
   });
   const loginModalEl = document.getElementById('loginModal');
@@ -147,7 +185,7 @@
     loginModalEl.addEventListener('click', (e) => {
       if (e.target.id === 'loginModal') {
         closeLoginModal();
-        if (!inFlight) { btn.textContent = 'Delete my Ride account'; syncButtonState(); }
+        resetButton();
       }
     });
   }
@@ -155,10 +193,8 @@
   // Initial check; if returning from a fresh sign-in (within 10 minutes), say who is signed in and ask for one more click.
   (async () => {
     await refreshAuthState();
-    let pendingAt = 0;
-    try { pendingAt = Number(localStorage.getItem(pendingReauthKey)) || 0; } catch (_) {}
+    const pendingAt = takePendingReauth();
     if (pendingAt) {
-      clearPendingReauth();
       if (authedUser && Date.now() - pendingAt < FRESH_MS) {
         freshLogin = true;
         const who = authedUser.email ? ` as ${authedUser.email}` : '';
@@ -167,7 +203,6 @@
         setStatus('Please sign in to continue.', 'error');
       }
     }
-    btn.textContent = 'Delete my Ride account';
-    syncButtonState();
+    resetButton();
   })();
 })();

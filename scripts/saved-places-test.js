@@ -67,7 +67,7 @@ function buildDatabase() {
 }
 
 const sessions = {
-  'a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1': { user: { id: 'owner' }, expiresAt: Date.now() + 600000 },
+  'a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1': { user: { id: 'owner' }, createdAt: Date.now(), expiresAt: Date.now() + 600000 },
   'b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2': { user: { id: 'other' }, expiresAt: Date.now() + 600000 },
   'c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3': { user: { id: 'blocked' }, expiresAt: Date.now() + 600000 },
   'e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5': { user: { id: 'owner' }, expiresAt: Date.now() - 1000 }
@@ -236,9 +236,9 @@ const samplePlace = {
   assert.equal((await call('GET', placePath, { token: 'a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1' })).status, 404);
   assert.equal((await call('DELETE', placePath, { token: 'a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1' })).status, 404);
 
-  // Account purge removes the user's saved places and only theirs.
+  // Deleting the account removes the user's saved places and only theirs.
   const otherBefore = db.prepare("SELECT COUNT(*) AS n FROM saved_places WHERE user_id = 'other'").get().n;
-  assert.equal((await call('POST', '/api/user/purge', { token: 'a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1' })).status, 200);
+  assert.equal((await call('POST', '/api/user/purge', { token: 'a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1', body: { delete_account: true } })).status, 200);
   assert.equal(ownerRowCount(), 0);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM saved_places WHERE user_id = 'other'").get().n, otherBefore);
 
