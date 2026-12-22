@@ -813,6 +813,7 @@ const UI = {
     const toast = document.getElementById('toast');
     toast.textContent = message;
     toast.className = type;
+    toast.setAttribute('role', type === 'error' ? 'alert' : 'status');
 
     // Clear any existing timeout
     if (this.toastTimeout) {
@@ -827,7 +828,7 @@ const UI = {
     // Hide after delay
     this.toastTimeout = setTimeout(() => {
       toast.classList.add('hidden');
-    },3000);
+    }, type === 'error' ? 6000 : 3000);
   },
 
   /**

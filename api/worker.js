@@ -407,7 +407,18 @@ export default {
         console.error('Short code lookup error:', error);
       }
       
-      // Invalid short code - fall through to 404 or static assets
+      // Invalid short code: if no static file has this name either, show the friendly Trip Not Found page (HTTP 404).
+      if (request.method === 'GET') {
+        try {
+          const probe = await env.ASSETS.fetch(request.clone());
+          if (probe.status === 404) {
+            const page = await env.ASSETS.fetch(new Request(new URL('/trip', url.origin), { method: 'GET' }));
+            return addSecurityHeaders(new Response(await page.text(), { status: 404, headers: { 'Content-Type': 'text/html; charset=utf-8' } }));
+          }
+        } catch (error) {
+          console.error('Not-found page error:', error);
+        }
+      }
     }
     
     // Legacy support: /t/abc123 redirects to /abc123
