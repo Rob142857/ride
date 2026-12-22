@@ -235,14 +235,69 @@ const App = {
      Removed on sign-out, session expiry and account switch. */
   _offlineKey: 'ride_offline_copy_v1',
 
+  /** The trip with its chosen route kept once and its line packed as small steps. Every point stays, to 6 decimals (about 10 cm). */
+  _packOfflineTrip(trip) {
+    const others = trip.alternativeRoutes || trip.alternative_routes || [];
+    const chosen = trip.route?.coordinates?.length ? trip.route : others[trip.activeRouteIndex ?? trip.active_route_index ?? 0];
+    // Working fields (all start with _) hold the routes again and are rebuilt when needed.
+    const plain = object => Object.fromEntries(Object.entries(object).filter(([key]) => !key.startsWith('_')));
+    const route = chosen ? plain(chosen) : trip.route;
+    const line = route?.coordinates;
+    if (Array.isArray(line) && line.every(p => p && Object.keys(p).length === 2 && Number.isFinite(p.lat) && Number.isFinite(p.lng))) {
+      let lat = 0, lng = 0;
+      route.packed = line.map(p => {
+        const y = Math.round(p.lat * 1e6), x = Math.round(p.lng * 1e6);
+        const step = `${y - lat},${x - lng}`;
+        lat = y; lng = x;
+        return step;
+      }).join(' ');
+      delete route.coordinates;
+    }
+    return { ...plain(trip), route, alternatives: undefined, alternativeRoutes: [], alternative_routes: [], activeRouteIndex: 0, active_route_index: 0 };
+  },
+
+  _unpackOfflineTrip(trip) {
+    if (typeof trip?.route?.packed !== 'string') return trip;
+    const { packed, ...route } = trip.route;
+    let lat = 0, lng = 0;
+    route.coordinates = packed ? packed.split(' ').map(step => {
+      const [y, x] = step.split(',').map(Number);
+      lat += y; lng += x;
+      return { lat: lat / 1e6, lng: lng / 1e6 };
+    }) : [];
+    return { ...trip, route };
+  },
+
   _saveOfflineCopy(trip) {
     try {
       if (this.isSharedView || !trip?.id || !this.currentUser?.id || this._offlineReadOnly) return;
       this._clearOfflineCopy(); // never keep an older trip as the "last opened" if this one cannot be saved
-      const text = JSON.stringify({ userId: this.currentUser.id, savedAt: new Date().toISOString(), trip });
-      if (text.length > 1500000) return; // too big for phone storage: keep nothing rather than half
+      const text = JSON.stringify({ userId: this.currentUser.id, savedAt: new Date().toISOString(), trip: this._packOfflineTrip(trip) });
+      if (text.length > 1500000) return this._tellNoOfflineCopy(trip.id); // too big for phone storage: keep nothing rather than half
       localStorage.setItem(this._offlineKey, text);
-    } catch (_) { /* storage full or blocked: no offline copy, nothing else changes */ }
+      this._noOfflineCopyTold = null;
+      document.getElementById('offlineNote')?.classList.remove('show');
+    } catch (_) { this._tellNoOfflineCopy(trip?.id); } // storage full or blocked: no offline copy, nothing else changes
+  },
+
+  /** Said once for each trip, not after every edit. Its own bar, because the next toast would wipe it. */
+  _tellNoOfflineCopy(tripId) {
+    if (this._noOfflineCopyTold === tripId) return;
+    this._noOfflineCopyTold = tripId;
+    let note = document.getElementById('offlineNote');
+    if (!note) {
+      note = document.createElement('div');
+      note.id = 'offlineNote';
+      note.setAttribute('role', 'status');
+      document.body.appendChild(note);
+    }
+    note.textContent = "This trip isn't saved for offline. You will need a connection to open it.";
+    note.classList.add('show');
+    clearTimeout(this._offlineNoteTimer);
+    // A huge trip keeps the page busy while it is drawn. The 10 seconds start when the page is free again, so the note is seen.
+    this._offlineNoteTimer = setTimeout(() => {
+      this._offlineNoteTimer = setTimeout(() => note.classList.remove('show'), 10000);
+    }, 1000);
   },
 
   _clearOfflineCopy() {
@@ -264,7 +319,7 @@ const App = {
       const saved = JSON.parse(localStorage.getItem(this._offlineKey) || 'null');
       if (!saved?.trip?.id || !saved.userId) return false;
       this._offlineReadOnly = true;
-      this.loadTripData(saved.trip);
+      this.loadTripData(this._unpackOfflineTrip(saved.trip));
       UI.hideAuthGate();
       UI.switchView('map');
       this._showOfflineNotice('copy');

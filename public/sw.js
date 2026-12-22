@@ -13,7 +13,7 @@
  * and post a 'ride:update' message to all clients so they can reload.
  */
 
-const CACHE_NAME = 'ride-v18';
+const CACHE_NAME = 'ride-v19';
 const TILES_CACHE = 'ride-owned-tiles-v1';
 const MAX_CACHED_TILES = 800;
 
@@ -181,8 +181,9 @@ self.addEventListener('fetch', (event) => {
       }).catch(async () => {
         const cache = await caches.open(CACHE_NAME);
         // Deploy stamps script/style URLs with a build query. The precached
-        // unversioned shell must also work on the first offline reload.
-        const cached = await cache.match(request, { ignoreSearch: !isNavigation });
+        // unversioned shell must also work on the first offline reload. The exact
+        // build comes first, so an older script never meets a newer page or saved trip.
+        const cached = await cache.match(request) || await cache.match(request, { ignoreSearch: !isNavigation });
         return cached || (isNavigation ? cache.match('/index.html') : undefined);
       })
     );
