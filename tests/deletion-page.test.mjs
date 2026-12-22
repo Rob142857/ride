@@ -79,7 +79,8 @@ test('"too old" is shown only for reauth_required; every other refusal shows the
     [403, { error: 'reauth_required', message: 'x' }, /sign-in is too old/],
     [403, { error: 'Account has been blocked. Contact support.' }, /^Account has been blocked/],
     [500, { error: 'account_not_deleted', message: 'Your photos and files were deleted, but your account was not. Please try again.' }, /^Your photos and files were deleted, but/],
-    [0, undefined, /may or may not be deleted/]
+    [0, undefined, /may or may not be deleted/],
+    [503, { error: '<!DOCTYPE html><html><body>Error 1102 Worker exceeded resource limits</body></html>' }, /^There was no clear answer from Ride/]
   ];
   for (const [status, body, expected] of cases) {
     const page = await openPage({ local: makeStore(justSignedIn()), request: refuse(status, body) });

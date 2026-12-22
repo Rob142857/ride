@@ -125,6 +125,11 @@
     openLoginModal();
   }
 
+  /** Ride's own short messages only. A crashed server can answer with a whole web page, which must not be shown. */
+  function plainWords(text) {
+    return typeof text === 'string' && text.length <= 300 && !text.includes('<') ? text : '';
+  }
+
   async function deleteEverything() {
     inFlight = true;
     syncButtonState();
@@ -141,7 +146,7 @@
         setStatus('Your sign-in is too old. Please press the button again and sign in once more.', 'error');
       } else {
         if (err.status === 401) freshLogin = false; // signed out: the next press starts a new sign-in
-        setStatus(reply.message || reply.error || 'There was no clear answer from Ride, so your account may or may not be deleted. Please reload this page and try again, or email support@incitat.io.', 'error');
+        setStatus(plainWords(reply.message) || plainWords(reply.error) || 'There was no clear answer from Ride, so your account may or may not be deleted. Please reload this page and try again, or email support@incitat.io.', 'error');
       }
       resetButton();
       return;

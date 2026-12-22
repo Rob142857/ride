@@ -325,6 +325,38 @@ test('if the database batch fails, the reply and the log say the files are gone 
   assert.equal(countsOf(w.db, 'alice').users, 0);
 });
 
+test('if the database did the work but its answer got lost, that is a success and the sessions are cleaned up', async () => {
+  const w = world();
+  const token = await signIn(w, 'alice');
+  const db = w.env.RIDE_TRIP_PLANNER_DB;
+  const realBatch = db.batch;
+  db.batch = async (statements) => { await realBatch(statements); throw new Error('Network connection lost'); };
+  const res = await purge(w, token);
+  assert.equal(res.status, 200);
+  assert.equal(res.json.account_deleted, true);
+  assert.equal(countsOf(w.db, 'alice').users, 0);
+  assert.equal(w.kv.has(token), false);
+});
+
+test('if even the check after a failed batch cannot be read, the reply says it is not known', async () => {
+  const w = world();
+  const token = await signIn(w, 'alice');
+  const db = w.env.RIDE_TRIP_PLANNER_DB;
+  const realPrepare = db.prepare;
+  db.batch = async () => {
+    db.prepare = () => { throw new Error('database unreachable'); };
+    throw new Error('Network connection lost');
+  };
+  await captureLog(async () => {
+    const res = await purge(w, token);
+    assert.equal(res.status, 500);
+    assert.equal(res.json.error, 'account_state_unknown');
+    assert.match(res.json.message, /may or may not be deleted/);
+  });
+  db.prepare = realPrepare;
+  assert.equal(w.kv.has(token), true, 'the sign-in is kept so the person can try again');
+});
+
 test('if any lookup fails, on the first or a later page, nothing is deleted', async () => {
   const breaks = {
     'plan list, page 1': w => { w.r2.failListAt = 1; },

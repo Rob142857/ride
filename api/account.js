@@ -79,6 +79,15 @@ async function prepareDeletion(env, userId) {
   };
 }
 
+/** After a failed batch: true if the account row is gone, false if it is still there, null if even that cannot be read. */
+async function accountIsGone(env, userId) {
+  try {
+    return !(await env.RIDE_TRIP_PLANNER_DB.prepare('SELECT id FROM users WHERE id = ?').bind(userId).first());
+  } catch (_) {
+    return null;
+  }
+}
+
 export const AccountHandler = {
   /**
    * POST /api/user/purge with the JSON body { "delete_account": true }. Anything else is refused and changes nothing.
@@ -113,8 +122,16 @@ export const AccountHandler = {
     try {
       await env.RIDE_TRIP_PLANNER_DB.batch(plan.statements);
     } catch (error) {
-      console.error('Account deletion failed: the files were deleted but the account was not:', error?.message || error);
-      return failed(500, 'account_not_deleted', 'Your photos and files were deleted, but your account was not. Please try again.');
+      // The database may have done the work and only its answer got lost, so look before saying it failed.
+      const deleted = await accountIsGone(env, user.id);
+      if (deleted === null) {
+        console.error('Account deletion: no clear answer from the database, the account may or may not be deleted:', error?.message || error);
+        return failed(500, 'account_state_unknown', 'Your photos and files were deleted. Your account may or may not be deleted. Please reload this page and try again, or email support@incitat.io.');
+      }
+      if (!deleted) {
+        console.error('Account deletion failed: the files were deleted but the account was not:', error?.message || error);
+        return failed(500, 'account_not_deleted', 'Your photos and files were deleted, but your account was not. Please try again.');
+      }
     }
 
     // The sessions go last. If this fails, a leftover session is useless: requireAuth refuses one whose user is gone.
