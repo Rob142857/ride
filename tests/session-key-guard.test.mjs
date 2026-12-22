@@ -97,3 +97,17 @@ test('optionalAuth: non-token values are anonymous and never reach KV', async ()
   await optionalAuth(ok);
   assert.equal(ok.user.id, 'u1');
 });
+
+test('/auth/me names the sign-in, so a late sign-out cannot end a newer one; the name is not the token', async () => {
+  const kv = fakeKv({ [GOOD]: JSON.stringify({ user: { id: 'u1' }, expiresAt: Date.now() + 60000 }), [OTHER]: JSON.stringify({ user: { id: 'u1' }, expiresAt: Date.now() + 61000 }) });
+  const names = [];
+  for (const token of [GOOD, OTHER]) {
+    const context = { request: req({ Cookie: `ride_session=${token}` }), env: env(kv) };
+    assert.equal(await requireAuth(context), undefined);
+    const body = await (await AuthHandler.getCurrentUser(context)).json();
+    assert.equal(body.user.id, 'u1');
+    assert.equal(JSON.stringify(body).includes(token), false);
+    names.push(body.session);
+  }
+  assert.ok(names[0] && names[1] && names[0] !== names[1]);
+});

@@ -185,6 +185,7 @@ export async function requireAuth(context) {
     
     // Attach user to context
     context.user = sessionData.user;
+    context.session = sessionData.expiresAt ? String(sessionData.expiresAt) : null;
 
     // Check if user is banned or suspended
     try {

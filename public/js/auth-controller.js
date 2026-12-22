@@ -151,6 +151,13 @@ Object.assign(App, {
       stack = document.createElement('div');
       stack.id = 'offlineStack';
       document.body.appendChild(stack);
+      // Panels and top map controls start below the notices (--offline-space in app.css).
+      if (window.ResizeObserver) {
+        new window.ResizeObserver(() => {
+          const height = stack.offsetHeight;
+          document.body.style.setProperty('--offline-space', height ? `${height + 6}px` : '0px');
+        }).observe(stack);
+      }
     }
     box = document.createElement('div');
     box.id = id;
@@ -164,9 +171,9 @@ Object.assign(App, {
   _showOfflineNotice(kind) {
     const bar = this._offlineBox('offlineBar');
     bar.textContent = kind === 'copy'
-      ? 'Offline: your last opened trip, read-only until you are back online. The map picture may be missing away from places you have already viewed.'
+      ? 'Offline: last opened trip, read-only. Map pictures may be missing.'
       : kind === 'network'
-        ? 'No connection. Your trip stays open; changes may not save until you are back online. The map picture may be missing away from places you have already viewed.'
+        ? 'No connection. Changes may not save. Map pictures may be missing.'
         : 'Ride is not answering right now. Your trip stays open; trying again soon.';
     bar.classList.add('show');
     if (this._offlineTimer) return;
@@ -306,12 +313,14 @@ Object.assign(App, {
 
   async logout() {
     this.endRideForTripSwitch?.();
-    try { await API.auth.logout(); } catch {}
+    // Signed out here at once; with no signal the server part is remembered and finished at the next check.
+    const finished = API.auth.logout().then(() => true, () => false);
     Storage.clearTrips();
     const dropdown = document.querySelector('.user-dropdown');
     if (dropdown) dropdown.remove();
     this._setAuthState('UNAUTHENTICATED', 'Signed out');
     UI.showToast('Signed out', 'success');
+    if (!await finished && !this.currentUser) UI.showToast('Signed out on this device. It finishes when you are back online.', 'success');
   },
 
   bindSessionRefresh() {

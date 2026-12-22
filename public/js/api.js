@@ -238,14 +238,42 @@ const API = {
 
   // Auth methods
   auth: {
+    _session: null,   // which sign-in this page uses (a time from the server, not a secret)
+    _signOuts: 0,
+    _signOutKey: 'ride_sign_out_pending',
+
+    /** A sign-out the server has not confirmed yet, or null. */
+    _pendingSignOut() {
+      try { return JSON.parse(localStorage.getItem(this._signOutKey) || 'null'); } catch (_) { return null; }
+    },
+    _clearPendingSignOut() {
+      try { localStorage.removeItem(this._signOutKey); } catch (_) { /* ignore */ }
+    },
+
+    /** The signed-in user, or null. A sign-out made with no signal is finished here, before any session is used again. */
     async getUser() {
+      const signOuts = this._signOuts;
+      let data;
       try {
-        const data = await API.request('/auth/me', { silent: true });
-        return data.user;
+        data = await API.request('/auth/me', { silent: true });
       } catch (err) {
-        if (err.status === 401) return null;
+        if (err.status === 401) { this._clearPendingSignOut(); return null; }
+        if (this._pendingSignOut()) return null;
         throw err;
       }
+      const session = data.session ?? null;
+      const pending = this._pendingSignOut();
+      if (pending && pending.session === session) {
+        try {
+          await API.request('/auth/logout', { method: 'POST', silent: true });
+          this._clearPendingSignOut();
+        } catch (_) { /* still pending: the next check tries again */ }
+        return null;
+      }
+      if (pending) this._clearPendingSignOut(); // a newer sign-in: it stays
+      else if (signOuts !== this._signOuts) return null; // signed out while this was being asked
+      this._session = session;
+      return data.user;
     },
 
     loginUrl(provider, returnTo) {
@@ -254,8 +282,11 @@ const API = {
     },
 
     async logout() {
+      this._signOuts++;
       try { localStorage.removeItem('ride_offline_copy_v1'); } catch (_) { /* ignore */ }
+      try { localStorage.setItem(this._signOutKey, JSON.stringify({ session: this._session })); } catch (_) { /* ignore */ }
       await API.request('/auth/logout', { method: 'POST' });
+      this._clearPendingSignOut();
     },
   },
 
