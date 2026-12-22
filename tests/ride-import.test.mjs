@@ -238,7 +238,10 @@ test('track: optional kmh is stored and returned; a point without it stays witho
   assert.equal((await push(s, token, trip.id, pts)).json.inserted, 3);
   const logs = (await s.call('GET', `/api/trips/${trip.id}/ride-logs`, { token: token.secret })).json.logs;
   assert.deepEqual(logs[0].track.map(p => p.kmh), [80.5, undefined, 82.5]);
-  for (const kmh of [-1, 251, '80', true]) {
+  const again = await push(s, token, trip.id, pts);
+  assert.equal(again.json.inserted, 0);
+  assert.equal((await s.call('GET', `/api/trips/${trip.id}/ride-logs`, { token: token.secret })).json.logs.flatMap(l => l.track).length, 3);
+  for (const kmh of [-1, 251, '80', true, null]) {
     const res = await push(s, token, trip.id, [{ ...points(1)[0], kmh }]);
     assert.equal(res.status, 400);
     assert.equal(res.json.error, 'invalid_point');
@@ -589,12 +592,15 @@ test('track: MCP append_track needs track.write and trips.write and shares the s
   const made = await s.mcp(token.secret, 'create_track_trip', { name: 'Via MCP', external_id: 'mcp-day' });
   const tripId = made.result.structuredContent.trip.id;
   const pts = points(50);
+  pts[1].kmh = 64;
   const appended = await s.mcp(token.secret, 'append_track', { trip_id: tripId, points: pts });
   assert.equal(appended.result.isError, false, JSON.stringify(appended.result));
   assert.equal(appended.result.structuredContent.inserted, 50);
   assert.equal((await push(s, token, tripId, pts)).json.inserted, 0);
   const logs = await s.mcp(token.secret, 'list_ride_logs', { trip_id: tripId });
   assert.equal(logs.result.structuredContent.logs[0].point_count, 50);
+  const stored = JSON.parse(s.row('SELECT track FROM ride_logs WHERE trip_id = ?', tripId).track);
+  assert.deepEqual([stored[0].kmh, stored[1].kmh], [undefined, 64]);
   assert.doesNotMatch(JSON.stringify(logs.result), new RegExp(String(pts[0].lat)));
   const noTrips = await s.makeToken(['track:write', 'mcp.connect']);
   assert.equal((await s.mcp(noTrips.secret, 'append_track', { trip_id: tripId, points: pts })).status, 403);

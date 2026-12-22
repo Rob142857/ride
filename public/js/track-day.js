@@ -5,6 +5,7 @@
  */
 const RideTrackDay = {
   BREAK_MS: 15 * 60000,   // pushed points are about a minute apart; a longer moving gap is missing data
+  BREAK_METRES: 500, // after a long gap, further apart than this means the drive between is missing
   STILL_KMH: 5,
   STOP_MS: 8 * 60000,
   MAX_KMH: 250,
@@ -18,6 +19,7 @@ const RideTrackDay = {
   _layers: [],
   _notes: [],
   _card: null,
+  _cardOpen: true,
   _fitted: null,
 
   metres(a, b) {
@@ -60,7 +62,7 @@ const RideTrackDay = {
 
   /** True when the line must not join this point to the one before it. */
   isBreak(point) {
-    return !!point.jump || (point.gapMs > this.BREAK_MS && point.legKmh >= this.STILL_KMH);
+    return !!point.jump || (point.gapMs > this.BREAK_MS && (point.legKmh >= this.STILL_KMH || point.step > this.BREAK_METRES));
   },
 
   summary(points) {
@@ -199,16 +201,21 @@ const RideTrackDay = {
       const at = entry.location;
       if (!Number.isFinite(at?.lat) || !Number.isFinite(at?.lng)) return;
       const icon = L.divIcon({ className: 'track-note-pin', html: '📝', iconSize: [44, 44], iconAnchor: [22, 22] });
-      const marker = L.marker([at.lat, at.lng], { icon, title: entry.title, alt: `Note: ${entry.title}` }).addTo(map);
-      marker.on('click', () => this.popup(map, at, entry.title, entry.content ? [entry.content] : [],
-        { label: 'Open note', run: () => App.startEditJournalEntry(entry.id) }));
+      const marker = L.marker([at.lat, at.lng], { icon, title: entry.title, bubblingMouseEvents: true }).addTo(map);
+      marker.on('click', event => {
+        if (this.mapIsPicking()) return;
+        L.DomEvent.stopPropagation(event);
+        this.popup(map, at, entry.title, entry.content ? [entry.content] : [],
+          { label: 'Open note', run: () => App.startEditJournalEntry(entry.id) });
+      });
       this._notes.push(marker);
     });
   },
 
   showCard(s) {
     const card = this.el('details', 'track-card');
-    card.open = true;
+    card.open = this._cardOpen;
+    card.addEventListener('toggle', () => { this._cardOpen = card.open; });
     const km = `${(s.metres / 1000).toFixed(0)} km`;
     card.append(this.el('summary', '', `${km} · ${RideUtils.formatDuration(s.movingMs / 1000)} moving`));
     const facts = this.el('div', 'track-card-facts');

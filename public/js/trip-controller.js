@@ -210,6 +210,7 @@ Object.assign(App, {
     this.attachJournalAttachments(trip);
     // Preserve undo/redo stack when refreshing data if waypoints haven't changed.
     const preservedHistory = this._preserveWaypointHistoryIfUnchanged(trip);
+    if (window.RideTrackDay && this.currentTrip?.id !== trip.id) window.RideTrackDay._fitted = null;
     this.currentTrip = trip;
     this.cacheTripData(trip);
     this._resetWaypointHistory();

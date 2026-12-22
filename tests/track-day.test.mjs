@@ -44,6 +44,15 @@ test('a parked tracker that goes quiet is a stop; a moving gap is missing data a
   assert.equal(T.runs(moving).length, 2);
 });
 
+test('a long gap ending far away is missing data, however slow it works out', () => {
+  const points = T.points(day(at(0, 0), at(1, 1), at(601, 46), at(602, 47)));
+  const s = T.summary(points);
+  assert.equal(s.missing, 1);
+  assert.equal(s.stops.length, 0);
+  assert.equal(Math.round(s.metres), 2000);
+  assert.equal(T.runs(points).length, 2);
+});
+
 test('a stop at the end of the day counts', () => {
   assert.equal(T.summary(T.points(day(at(0, 0), at(1, 1), at(20, 1)))).stops.length, 1);
 });

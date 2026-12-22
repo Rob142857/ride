@@ -35,7 +35,7 @@ function parseTrackPoints(raw, now) {
     if (typeof lat !== 'number' || !Number.isFinite(lat) || lat < -90 || lat > 90 ||
         typeof lng !== 'number' || !Number.isFinite(lng) || lng < -180 || lng > 180) return bad('lat and lng must be valid numbers');
     if (typeof t !== 'string' || !ISO_WITH_ZONE.test(t)) return bad('t must be an ISO 8601 time with Z or an offset');
-    if (kmh !== undefined && kmh !== null && (typeof kmh !== 'number' || !Number.isFinite(kmh) || kmh < 0 || kmh > 250)) return bad('kmh must be a number from 0 to 250');
+    if (kmh !== undefined && (typeof kmh !== 'number' || !Number.isFinite(kmh) || kmh < 0 || kmh > 250)) return bad('kmh must be a number from 0 to 250');
     const ms = Date.parse(t);
     if (!Number.isFinite(ms)) return bad('t is not a valid time');
     if (ms > now + MAX_AHEAD_MS) return bad('t is more than 5 minutes in the future');
