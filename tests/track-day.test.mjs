@@ -53,8 +53,29 @@ test('a long gap ending far away is missing data, however slow it works out', ()
   assert.equal(T.runs(points).length, 2);
 });
 
-test('a stop at the end of the day counts', () => {
-  assert.equal(T.summary(T.points(day(at(0, 0), at(1, 1), at(20, 1)))).stops.length, 1);
+test('the day runs from the first move to the last; parked before and after is not a stop', () => {
+  const s = T.summary(T.points(day(
+    at(0, 0), at(200, 0.02), at(201, 0.12), at(400, 0), // parked overnight, with 6 km/h of GPS drift
+    at(401, 1), at(402, 2), at(414, 2), at(415, 3),     // drive, a 12 minute stop, drive
+    at(430, 3), at(431, 3.1), at(600, 3)                // parked again, with drift
+  )));
+  assert.equal(s.start, START + 400 * 60000);
+  assert.equal(s.end, START + 415 * 60000);
+  assert.equal(s.stops.length, 1);
+  assert.equal(Math.round(s.metres), 3000);
+});
+
+test('a day that never leaves its first place is one long stop', () => {
+  const s = T.summary(T.points(day(at(0, 0), at(60, 0.05), at(120, 0))));
+  assert.equal(s.stops.length, 1);
+  assert.equal(s.end - s.start, 120 * 60000);
+});
+
+test('a round trip that ends where it began is the whole drive', () => {
+  const s = T.summary(T.points(day(at(0, 0), at(30, 0), at(31, 1), at(32, 2), at(33, 1), at(34, 0), at(90, 0))));
+  assert.equal(s.end - s.start, 4 * 60000);
+  assert.equal(Math.round(s.metres), 4000);
+  assert.equal(s.stops.length, 0);
 });
 
 test('one wild fix is dropped; a lasting jump is accepted as a break', () => {

@@ -5,6 +5,7 @@
  */
 const RideTrackDay = {
   BREAK_MS: 15 * 60000,   // pushed points are about a minute apart; a longer moving gap is missing data
+  PARKED_METRES: 200, // drift this close to where the day began or ended is still parked
   BREAK_METRES: 500, // after a long gap, further apart than this means the drive between is missing
   STILL_KMH: 5,
   STOP_MS: 8 * 60000,
@@ -65,8 +66,26 @@ const RideTrackDay = {
     return !!point.jump || (point.gapMs > this.BREAK_MS && (point.legKmh >= this.STILL_KMH || point.step > this.BREAK_METRES));
   },
 
-  summary(points) {
-    if (!points.length) return null;
+  /**
+   * The day from the first move to the last. Being parked before or after it (overnight) is not a stop, and
+   * GPS drift while parked is not a move. A day that never leaves its first place comes back whole.
+   */
+  moved(points) {
+    const last = points.length - 1;
+    const moving = p => !this.isBreak(p) && p.legKmh >= this.STILL_KMH;
+    let from = points.findIndex(p => this.metres(points[0], p) > this.PARKED_METRES) - 1;
+    if (from < 0) return points;
+    while (from > 0 && moving(points[from])) from--;
+    let to = last;
+    while (to > from && this.metres(points[last], points[to]) <= this.PARKED_METRES) to--;
+    to = Math.min(to + 1, last);
+    while (to < last && moving(points[to + 1])) to++;
+    return points.slice(from, to + 1);
+  },
+
+  summary(all) {
+    if (!all.length) return null;
+    const points = this.moved(all);
     let metres = 0;
     let movingMs = 0;
     let top = 0;
