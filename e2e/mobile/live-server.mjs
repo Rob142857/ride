@@ -22,14 +22,21 @@ const TRIP = {
 
 export async function startLiveServer() {
   const site = {
-    build: 'b1', worker: 'new', poll: 120_000, session: 's1', logouts: 0,
+    build: 'b1', worker: 'new', poll: 120_000,
+    files: null,          // the build of the files, when a deploy has not changed them together with the number
+    session: 's1', since: Date.now() - 60_000, logouts: 0,
+    oldApi: false,        // /api/auth/me does not name the session
     down: false,          // no signal at all
     libraryDown: false,   // only the map library's host
     cutAfter: Infinity,   // the signal goes after this many files downloaded by the worker
+    cutPageAfter: Infinity, // the signal goes after this many files of a page's own (css, js)
+    flapping: false,      // the signal is back for each new page, then goes again
+    pages: 0, workerFiles: 0, // how many pages and worker downloads were asked for
     workerDelay: 0,       // ms for each file the worker downloads
     buildAnswers: Infinity, // how many more times /api/_build answers
   };
   const servers = [];
+  let pageFiles = 0;
   const listen = async handler => {
     const server = http.createServer((req, res) => handler(req, res).catch(() => res.destroy()));
     servers.push(server);
@@ -45,20 +52,30 @@ export async function startLiveServer() {
   site.url = await listen(async (req, res) => {
     const { pathname } = new URL(req.url, 'http://127.0.0.1');
     const api = pathname.startsWith('/api/');
-    const byWorker = !api && req.headers['sec-fetch-dest'] === 'empty';
+    // A page's own requests pass through the worker, so its headers do not tell them apart: its files have ?v=.
+    const isPage = !api && /text\/html/.test(req.headers.accept || '');
+    const pageFile = !api && req.url.includes('?v=');
+    const byWorker = !api && !isPage && !pageFile && req.headers['sec-fetch-dest'] === 'empty';
+    if (byWorker) site.workerFiles++;
     if (byWorker && --site.cutAfter < 0) site.down = true;
+    if (isPage) {
+      site.pages++;
+      if (site.flapping) { site.down = false; pageFiles = 0; }
+    }
+    if (pageFile && pageFiles++ >= site.cutPageAfter) site.down = true;
     if (site.down) return req.socket.destroy();
     const json = (status, body) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(body));
     if (pathname === '/api/_build') return --site.buildAnswers < 0 ? json(503, {}) : json(200, { build: site.build });
     if (pathname === '/api/auth/logout') { site.session = null; site.logouts++; return json(200, { success: true }); }
+    if (pathname === '/api/s/abc123') return json(200, { trip: { ...TRIP, short_code: 'abc123', share: {} } });
     if (api && !site.session) return json(401, { error: 'Not signed in' });
-    if (pathname === '/api/auth/me') return json(200, { user: { id: 'u1', name: 'Test Rider', email: 'rider@example.invalid' }, session: site.session });
+    if (pathname === '/api/auth/me') return json(200, { user: { id: 'u1', name: 'Test Rider', email: 'rider@example.invalid' }, ...(site.oldApi ? {} : { session: site.session, since: site.since }) });
     if (pathname === '/api/trips') return json(200, { trips: [{ ...TRIP, route: undefined, waypoints: undefined, waypoint_count: 3 }] });
     if (pathname === '/api/trips/t1') return json(200, { trip: TRIP });
     if (api) return json(200, { ok: true, logs: [], places: [], devices: [] });
     if (pathname === '/index.html') return res.writeHead(307, { Location: '/' }).end(); // as on the live site
-    const file = pathname === '/' ? '/index.html' : pathname;
-    const build = site.build;
+    const file = { '/': '/index.html', '/abc123': '/trip.html' }[pathname] || pathname;
+    const build = site.files || site.build;
     if (byWorker && site.workerDelay) await wait(site.workerDelay);
     let body = await readFile(file === '/sw.js' && site.worker === 'v19' ? OLD_WORKER : join(PUBLIC, file)).catch(() => null);
     if (!body) return res.writeHead(404).end();

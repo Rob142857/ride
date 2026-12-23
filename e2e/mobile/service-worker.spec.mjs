@@ -40,26 +40,29 @@ async function openOnline(page, site) {
   await expect.poll(() => page.evaluate(() => !!localStorage.getItem('ride_offline_copy_v1'))).toBe(true);
 }
 
+/** The builds the open page's files are from. */
+const pageBuilds = page => page.evaluate(async () => {
+  const files = [...document.querySelectorAll('script[src*="?v="], link[href*="?v="]')].map(el => el.src || el.href);
+  const texts = await Promise.all(files.map(url => window.fetch(url).then(r => r.text())));
+  return [...new Set([document.documentElement.outerHTML, ...texts].map(text => /file of (\w+)/.exec(text)?.[1]))];
+});
+
 /** Restart with no signal, by each address a rider may use, and return the builds the page's files are from. */
 async function openOffline(page, site) {
-  Object.assign(site, { down: true, cutAfter: Infinity });
+  Object.assign(site, { down: true, cutAfter: Infinity, cutPageAfter: Infinity });
   let builds;
   for (const path of ['/', '/?openTrip=t1']) {
     await page.goto(site.url + path);
     await expect(page.locator('#offlineBar')).toContainText('read-only');
     await expect(page.locator('#tripTitle')).toHaveText('Invented Loop');
     await expect(page.locator('#map path.leaflet-interactive').first()).toBeAttached();
-    builds = await page.evaluate(async () => {
-      const files = [...document.querySelectorAll('script[src*="?v="], link[href*="?v="]')].map(el => el.src || el.href);
-      const texts = await Promise.all(files.map(url => window.fetch(url).then(r => r.text())));
-      return [...new Set([document.documentElement.outerHTML, ...texts].map(text => /file of (\w+)/.exec(text)?.[1]))];
-    });
+    builds = await pageBuilds(page);
   }
   return builds;
 }
 
 async function signalBack(page, site) {
-  Object.assign(site, { down: false, libraryDown: false });
+  Object.assign(site, { down: false, libraryDown: false, cutPageAfter: Infinity });
   await page.goto(`${site.url}/?openTrip=t1`);
 }
 
@@ -156,4 +159,71 @@ test('a newer version’s app is never deleted', async ({ page, site }) => {
   await page.evaluate(() => window.tookOver);
   await expect.poll(async () => (await cacheNames(page)).includes('ride-v19')).toBe(false);
   expect(await cacheNames(page)).toContain('ride-v99-set-1');
+});
+
+// The page of a newer build arrives, then the signal goes before all its files do.
+for (const files of [0, 3, 8, 20, 40]) {
+  test(`signal lost after ${files} files of a newer build’s page: the saved app opens by itself, once`, async ({ page, site }) => {
+    await openOnline(page, site);
+    Object.assign(site, { build: 'b2', cutPageAfter: files, pages: 0 });
+    await page.goto(`${site.url}/?openTrip=t1`).catch(() => undefined); // the page may be replaced while it loads
+    await expect(page.locator('#offlineBar')).toContainText('read-only');
+    await expect(page.locator('#tripTitle')).toHaveText('Invented Loop');
+    await expect(page.locator('#map path.leaflet-interactive').first()).toBeAttached();
+    expect(await pageBuilds(page)).toEqual(['b1']);
+    await page.waitForTimeout(1500);
+    expect(site.pages).toBe(2);
+    expect(new URL(page.url()).search).toBe('?openTrip=t1');
+    await expect.poll(() => page.evaluate(() => window.sessionStorage.getItem('ride_reloaded'))).toBeNull();
+    await signalBack(page, site);
+    await expect.poll(() => savedBuilds(page), { timeout: 30_000 }).toEqual(['b2']);
+  });
+}
+
+test('the signal keeps going in and out while a newer build’s page loads: one automatic reload, no loop', async ({ page, site }) => {
+  await openOnline(page, site);
+  Object.assign(site, { build: 'b2', cutPageAfter: 3, flapping: true, pages: 0 });
+  await page.goto(site.url).catch(() => undefined);
+  await expect.poll(() => site.pages).toBe(2);
+  await page.waitForTimeout(3000);
+  expect(site.pages).toBe(2);
+  site.flapping = false;
+  expect(await openOffline(page, site)).toEqual(['b1']);
+});
+
+test('no automatic reload when there is no whole saved app to open', async ({ page, site }) => {
+  await openOnline(page, site);
+  await page.evaluate(async () => { for (const name of await window.caches.keys()) if (name.includes('-set-')) await (await window.caches.open(name)).delete('/js/map.js'); });
+  Object.assign(site, { build: 'b2', cutPageAfter: 3, pages: 0 });
+  await page.goto(site.url).catch(() => undefined);
+  await page.waitForTimeout(2000);
+  expect(site.pages).toBe(1);
+});
+
+for (const files of [0, 3]) {
+  test(`signal lost after ${files} files of a newer build’s shared trip page: it starts, says so and never reloads`, async ({ page, site }) => {
+    await openOnline(page, site);
+    await page.goto(`${site.url}/abc123`);
+    await expect(page.locator('#loading')).toBeHidden();
+    await page.waitForTimeout(500); // its files are being kept
+    Object.assign(site, { build: 'b2', cutPageAfter: files, pages: 0 });
+    await page.goto(`${site.url}/abc123`);
+    await expect(page.locator('#error')).toBeVisible();
+    await page.waitForTimeout(1500);
+    expect(site.pages).toBe(1);
+  });
+}
+
+test('the build number changes before the files do: nothing is saved until they agree, then the new build is', async ({ page, site }) => {
+  site.poll = 1000;
+  await openOnline(page, site);
+  await page.waitForTimeout(1500); // nothing of the first start is still being downloaded
+  Object.assign(site, { build: 'b2', files: 'b1', workerFiles: 0 });
+  await page.waitForTimeout(6000);
+  expect.soft(await savedBuilds(page)).toEqual(['b1']);
+  expect.soft(site.workerFiles).toBeGreaterThan(1); // it does look again
+  expect.soft(site.workerFiles).toBeLessThan(20); // two requests a look (/index.html leads to /), never the whole app
+  site.files = null;
+  await expect.poll(() => savedBuilds(page), { timeout: 20_000 }).toEqual(['b2']);
+  expect(await openOffline(page, site)).toEqual(['b2']);
 });

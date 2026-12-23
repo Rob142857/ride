@@ -19,6 +19,11 @@ if ('serviceWorker' in navigator) {
   });
 }
 
+// This page loaded whole, so a later one may use its single automatic reload again (OPEN_SAVED_APP in sw.js).
+window.addEventListener('load', () => {
+  try { if (!window.ridePageIncomplete) sessionStorage.removeItem('ride_reloaded'); } catch (_) { /* no storage, no reload */ }
+});
+
 // ── PWA Install Prompt ──────────────────────────────────────────
 let deferredInstallPrompt = null;
 const installBanner = document.getElementById('installBanner');

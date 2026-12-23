@@ -22,6 +22,7 @@ const PAGES_CACHE = `ride-v${VERSION}-pages`; // shared trip pages and files of 
 const SET_MARK = '/__ride-set'; // written last; says which build the set is
 const TILES_CACHE = 'ride-owned-tiles-v1';
 const MAX_CACHED_TILES = 800;
+const CHECK_EVERY = 2 * 60 * 1000;
 
 const STATIC_ASSETS = [
   '/',
@@ -154,23 +155,28 @@ async function servedSet() {
   return sets.filter(Boolean).sort((a, b) => versionOf(b.name) - versionOf(a.name) || b.at - a.at)[0] || null;
 }
 
+const stampIn = async page => /\.js\?v=([^"'&]+)/.exec(await page.clone().text())?.[1] ?? null;
+
 /** Download the whole app into a new cache. Nothing in use is touched; a failure removes the part copy. */
 async function downloadSet() {
+  // During a deploy the build number and the files can change at different moments. One page is enough to see
+  // it, so nothing else is downloaded until they agree.
+  const build = await fetchBuildId();
+  const index = await downloadAppFile('/index.html');
+  const stamp = await stampIn(index);
+  if (!build || stamp !== build) throw Object.assign(new Error('The build and its files do not match yet'), { deploying: true });
   const at = Date.now();
   const name = `${SET_PREFIX}${at}`;
   const cache = await caches.open(name);
   try {
     // The libraries come first: they never change, so a held copy is as good as a new one.
     for (const url of EXTERNAL_ASSETS) await cache.put(url, await savedLibrary(url) || await downloadLibrary(url));
-    const build = await fetchBuildId();
-    let stamp = null;
-    await Promise.all(STATIC_ASSETS.map(async path => {
-      const response = await downloadAppFile(path);
-      if (path === '/index.html') stamp = /\.js\?v=([^"'&]+)/.exec(await response.clone().text())?.[1] ?? null;
-      await cache.put(path, response);
-    }));
-    // A deploy during the download could mix two builds.
-    if (!build || await fetchBuildId() !== build) throw new Error('The build changed during the download');
+    await cache.put('/index.html', index);
+    await Promise.all(STATIC_ASSETS.filter(path => !isHome(path)).map(async path => cache.put(path, await downloadAppFile(path))));
+    // A deploy during the download could mix two builds, so the page and the number are asked again at the end.
+    const home = await downloadAppFile('/');
+    if (await stampIn(home) !== build || await fetchBuildId() !== build) throw new Error('The build changed during the download');
+    await cache.put('/', home);
     await cache.put(SET_MARK, new Response(JSON.stringify({ build, stamp, at })));
     return name;
   } catch (error) {
@@ -210,8 +216,10 @@ async function update() {
   try {
     name = await downloadSet();
     failures = 0;
-  } catch {
-    // The saved app stays. After three failures wait, so a broken file does not eat mobile data.
+  } catch (error) {
+    // The saved app stays. A deploy settles soon and asking costs one page: look again at the next check.
+    if (error.deploying) { retryAt = Date.now() + CHECK_EVERY / 2; return; }
+    // After three failures wait, so a broken file does not eat mobile data.
     if (++failures >= 3) retryAt = Date.now() + 30 * 60 * 1000;
     return;
   }
@@ -243,7 +251,7 @@ self.addEventListener('activate', (event) => {
   })());
 });
 
-setInterval(() => checkForUpdate(), 2 * 60 * 1000);
+setInterval(() => checkForUpdate(), CHECK_EVERY);
 
 /* ── Serving the app ─────────────────────────────────────────────────── */
 
@@ -258,7 +266,40 @@ async function keep(request, response) {
   await (await caches.open(PAGES_CACHE)).put(request, response);
 }
 
-async function savedAnswer(request) {
+/**
+ * Sent instead of a script when the signal goes while a newer build's home page is loading: that page cannot
+ * start, and the saved app can. It runs only while the page is still being read, so nothing has been typed or
+ * opened yet, and keeps the address. One reload only: the note is removed by the next page that loads whole
+ * (index-boot.js). Without storage for the note there is no reload.
+ */
+const OPEN_SAVED_APP = `(function () {
+  window.ridePageIncomplete = true;
+  try {
+    if (document.readyState !== 'loading' || sessionStorage.getItem('ride_reloaded')) return;
+    sessionStorage.setItem('ride_reloaded', '1');
+    if (!sessionStorage.getItem('ride_reloaded')) return;
+  } catch (e) { return; }
+  window.stop();
+  location.reload();
+})();`;
+
+/** No signal, and the page is from another build than the saved app. */
+async function otherBuildAnswer(request, set, clientId) {
+  const client = clientId && await self.clients.get(clientId);
+  if (!client) return undefined;
+  const { pathname } = new URL(request.url);
+  if (isHome(new URL(client.url).pathname)) {
+    // Never the other build's script: the whole saved app instead, when there is one.
+    if (request.destination === 'script') {
+      return await currentSet() ? new Response(OPEN_SAVED_APP, { headers: { 'Content-Type': 'text/javascript' } }) : undefined;
+    }
+    if (request.destination !== 'style') return undefined;
+  }
+  // A shared trip page has no saved app to fall back to. Its earlier files let it start and say what is wrong.
+  return await from(PAGES_CACHE, request, { ignoreSearch: true }) || from(set.name, pathname);
+}
+
+async function savedAnswer(request, clientId) {
   const url = new URL(request.url);
   const isPage = request.mode === 'navigate';
   if (!(isPage && isHome(url.pathname))) {
@@ -274,8 +315,7 @@ async function savedAnswer(request) {
   // Caches made before version 20 have no mark. Their exact address comes first, then the unversioned file.
   if (!set.build) return await from(set.name, request) || from(set.name, request, { ignoreSearch: true });
   const stamp = url.searchParams.get('v');
-  // A page of another build must not get this build's script.
-  return !stamp || !set.stamp || stamp === set.stamp ? from(set.name, url.pathname) : undefined;
+  return !stamp || stamp === set.stamp ? from(set.name, url.pathname) : otherBuildAnswer(request, set, clientId);
 }
 
 async function libraryAnswer(request) {
@@ -328,7 +368,7 @@ self.addEventListener('fetch', (event) => {
         if (response && response.status === 200) event.waitUntil(keep(request, response.clone()).catch(() => undefined));
         if (isNavigation) event.waitUntil(checkForUpdate());
         return response;
-      }).catch(async () => await savedAnswer(request) || Response.error())
+      }).catch(async () => await savedAnswer(request, event.clientId) || Response.error())
     );
     return;
   }
