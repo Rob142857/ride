@@ -22,7 +22,7 @@ async function signOutWithNoSignal(page, site) {
 
 test('it stays signed out when the signal returns, and the server session is ended', async ({ page, site }) => {
   await signOutWithNoSignal(page, site);
-  await expect.soft(page.locator('#toast')).toContainText('finishes when you are back online');
+  await expect.soft(page.locator('#toast')).toContainText('Signed out of Ride. Open Ride online to finish.');
   site.down = false;
   await page.evaluate(() => window.dispatchEvent(new window.Event('online')));
   await page.waitForTimeout(1500); // time enough to be signed in again, which is what used to happen
@@ -49,4 +49,32 @@ test('it never ends a later sign-in', async ({ page, site }) => {
   await expect(page.locator('#tripTitle')).toHaveText('Invented Loop');
   await expect(page.locator('#authGate')).toBeHidden();
   expect([site.session, site.logouts, await pending(page)]).toEqual(['s2', 0, null]);
+});
+
+// The page came from an API that did not name the session yet; the new API answers when the signal is back.
+test('a page loaded before the API named sessions: the sign-out still finishes', async ({ page, site }) => {
+  site.oldApi = true;
+  await signOutWithNoSignal(page, site);
+  Object.assign(site, { down: false, oldApi: false });
+  await page.evaluate(() => window.dispatchEvent(new window.Event('online')));
+  await page.waitForTimeout(1500);
+  expect(await page.evaluate(() => window.App.currentUser)).toBeNull();
+  await expect.poll(() => [site.session, site.logouts]).toEqual([null, 1]);
+});
+
+test('a page loaded before the API named sessions: a later sign-in stays', async ({ page, site }) => {
+  site.oldApi = true;
+  await signOutWithNoSignal(page, site);
+  Object.assign(site, { down: false, oldApi: false, session: 's2', since: Date.now() + 10_000 });
+  await page.goto(`${site.url}/?openTrip=t1`);
+  await expect(page.locator('#tripTitle')).toHaveText('Invented Loop');
+  expect([site.session, site.logouts, await pending(page)]).toEqual(['s2', 0, null]);
+});
+
+test('the API goes back to one that does not name sessions: the sign-out still finishes', async ({ page, site }) => {
+  await signOutWithNoSignal(page, site);
+  Object.assign(site, { down: false, oldApi: true });
+  await page.goto(`${site.url}/?openTrip=t1`);
+  await expect(page.locator('#authGate')).toBeVisible();
+  await expect.poll(() => [site.session, site.logouts]).toEqual([null, 1]);
 });

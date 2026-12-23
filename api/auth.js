@@ -283,7 +283,8 @@ export const AuthHandler = {
    */
   async getCurrentUser(context) {
     // `session` is not a secret: it only tells one sign-in from another, so a sign-out finished late cannot end a newer one.
-    return jsonResponse({ user: context.user, session: context.session ?? null });
+    // `since` is when that sign-in was made, for a page that was loaded before it could learn `session`.
+    return jsonResponse({ user: context.user, session: context.session ?? null, since: context.sessionSince ?? null });
   },
   
   /**

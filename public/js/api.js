@@ -173,6 +173,7 @@ const API = {
 
     try {
       const response = await fetch(url, config);
+      options.onResponse?.(response);
       let data;
       const clonedResponse = response.clone();
       try {
@@ -239,6 +240,7 @@ const API = {
   // Auth methods
   auth: {
     _session: null,   // which sign-in this page uses (a time from the server, not a secret)
+    _seen: null,      // the server's clock when it last confirmed that sign-in
     _signOuts: 0,
     _signOutKey: 'ride_sign_out_pending',
 
@@ -250,20 +252,30 @@ const API = {
       try { localStorage.removeItem(this._signOutKey); } catch (_) { /* ignore */ }
     },
 
+    /**
+     * Is the server's session the one that was signed out, and not a later sign-in? The name decides. A page
+     * loaded from an older API never learned the name: then a session begun after the server last confirmed ours
+     * is a later one. When neither is known the sign-out wins: signing in again is a small cost, staying signed in is not.
+     */
+    _isSignedOut(pending, { session, since }) {
+      if (pending.session && session) return pending.session === session;
+      return !(pending.seen && since > pending.seen);
+    },
+
     /** The signed-in user, or null. A sign-out made with no signal is finished here, before any session is used again. */
     async getUser() {
       const signOuts = this._signOuts;
-      let data;
+      let data, seen;
       try {
-        data = await API.request('/auth/me', { silent: true });
+        // The header has whole seconds; two more keep our own sign-in from looking newer than it is.
+        data = await API.request('/auth/me', { silent: true, onResponse: r => { seen = Date.parse(r.headers?.get?.('Date')) + 2000 || null; } });
       } catch (err) {
         if (err.status === 401) { this._clearPendingSignOut(); return null; }
         if (this._pendingSignOut()) return null;
         throw err;
       }
-      const session = data.session ?? null;
       const pending = this._pendingSignOut();
-      if (pending && pending.session === session) {
+      if (pending && this._isSignedOut(pending, data)) {
         try {
           await API.request('/auth/logout', { method: 'POST', silent: true });
           this._clearPendingSignOut();
@@ -272,7 +284,8 @@ const API = {
       }
       if (pending) this._clearPendingSignOut(); // a newer sign-in: it stays
       else if (signOuts !== this._signOuts) return null; // signed out while this was being asked
-      this._session = session;
+      this._session = data.session ?? null;
+      this._seen = seen;
       return data.user;
     },
 
@@ -284,7 +297,7 @@ const API = {
     async logout() {
       this._signOuts++;
       try { localStorage.removeItem('ride_offline_copy_v1'); } catch (_) { /* ignore */ }
-      try { localStorage.setItem(this._signOutKey, JSON.stringify({ session: this._session })); } catch (_) { /* ignore */ }
+      try { localStorage.setItem(this._signOutKey, JSON.stringify(this._session ? { session: this._session } : { session: null, seen: this._seen })); } catch (_) { /* ignore */ }
       await API.request('/auth/logout', { method: 'POST' });
       this._clearPendingSignOut();
     },

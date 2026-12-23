@@ -320,7 +320,7 @@ Object.assign(App, {
     if (dropdown) dropdown.remove();
     this._setAuthState('UNAUTHENTICATED', 'Signed out');
     UI.showToast('Signed out', 'success');
-    if (!await finished && !this.currentUser) UI.showToast('Signed out on this device. It finishes when you are back online.', 'success');
+    if (!await finished && !this.currentUser) UI.showToast('Signed out of Ride. Open Ride online to finish.', 'success');
   },
 
   bindSessionRefresh() {
